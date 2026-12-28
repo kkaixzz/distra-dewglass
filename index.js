@@ -3851,7 +3851,10 @@
     function onLoad() {
         loadedAt = Date.now();
         defaults(false);
+        var previousVersion = store.version;
         var withDiscord = startedWithDiscord();
+        // Never inherit the experimental 2.6.0 background state on upgrade.
+        if (previousVersion !== VERSION) store.communityBackgrounds = false;
         if (store.settingsOpening === true) {
             store.settingsOpening = false;
             store.communityBackgrounds = false;
