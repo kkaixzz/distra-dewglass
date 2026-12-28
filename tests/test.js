@@ -1516,15 +1516,27 @@ test("info: finds a screen that has another file, says so when Settings is close
 });
 
 // ---- Backgrounds ----
+test("backgrounds: disabled by default and a failed launch disables the feature", () => {
+    const store = { background: { type: "video", url: "https://invalid.example/clip.mp4" }, myBackgrounds: [{ id: "keep", back: { name: "Saved" } }] };
+    const env = boot({ store });
+    assert.equal(env.store.communityBackgrounds, false); assert.equal(env.store.background.url, store.background.url);
+    assert.equal(drawnBack(chatOf(env).tree).length, 0); assert.equal(env.fetches.length, 0);
+    const control = all(env.settings().tree, n => n.props.label === "Community Backgrounds")[0]; assert(control);
+    const crash = boot({ store: { communityBackgrounds: true, background: { ...LINK }, myBackgrounds: store.myBackgrounds, booting: true, enabled: true } });
+    assert.equal(crash.store.communityBackgrounds, false); assert.equal(crash.store.background, null); assert.deepEqual(crash.store.myBackgrounds, store.myBackgrounds);
+});
+
 const STARTERS = ["Night Rain", "Rolling Fog", "Old Cemetery", "Misty Forest", "Starry Night", "First Snow", "Embers", "Moonlit Graves", "Pine Ridge", "Quiet Moon"];
 /** Opens Community Backgrounds the way a finger does. */
 function backgrounds(opt = {}) {
+    opt = { ...opt, store: { ...(opt.store || {}), communityBackgrounds: true } };
     const env = boot(opt), page = env.settings();
     const find = name => all(page.tree, n => typeof n.type === "string" && (n.props.label === name || n.props.accessibilityLabel === name))[0];
     const tap = name => { const node = find(name); assert(node, "no control " + name + " in " + texts(page.tree).join(" | ").slice(0, 600)); (node.props.onPress || node.props.onValueChange)(!node.props.value); page.render(); };
     const write = text => { all(page.tree, n => n.props.accessibilityLabel === "Code of the background")[0].props.onChangeText(text); env.time.tick(500); page.render(); };
     const said = () => all(page.tree, n => n.key === "state")[0].props.children;
     tap("Community Backgrounds");
+    tap("Browse backgrounds");
     return { env, page, find, tap, write, said, words: () => texts(page.tree).join("\n"), store: env.store };
 }
 /** What is on disk after a start that went well. */
@@ -1540,7 +1552,7 @@ function withMedia(opt = {}) {
     opt.props = { ...opt.props, keepLocalCopy: { pick() { }, keepLocalCopy: ask => { opt.kept = ask; return Promise.resolve([opt.copyFails ? { status: "error" } : { status: "success", localUri: "file:///var/old/Documents/abc/" + ask.files[0].fileName }]); } } };
     return Object.assign(opt, { discord });
 }
-const saved = (back, more) => ({ version: manifest.version, background: back, ...more });
+const saved = (back, more) => ({ version: manifest.version, communityBackgrounds: true, background: back, ...more });
 const LINK = { name: "Cat", author: "", type: "image", url: "https://pics.test.org/cat.jpg" };
 
 test("backgrounds: nothing is chosen at first, and every scene applies, shows in chats, lists and Settings, and goes back", () => {
@@ -1631,7 +1643,7 @@ test("backgrounds: a picture, a GIF and a video use Discord's own parts, and a m
     assert.equal(pictures(chatOf(boot({ store: saved(LINK) })).tree).some(p => p.props.source.uri === LINK.url), true, "a still picture works without Discord's part");
 });
 test("backgrounds: broken saved data, a reset and a crash at the start never lose your own ones or break Discord", () => {
-    for (const bad of [5, "x", [], {}, { type: "scene" }, { name: "A", type: "video", url: "file:///x" }, { name: "A", type: "scene", colors: ["#123456"], layers: [{ kind: "x" }] }, { name: "A", type: "image", file: 5 }]) { const env = boot({ store: saved(bad, { myBackgrounds: [{ id: "a", back: bad }] }) }); assert.equal(drawnBack(chatOf(env).tree).length, 0); const page = env.settings(); all(page.tree, n => n.props.label === "Community Backgrounds")[0].props.onPress(); page.render(); assert(texts(page.tree).includes("Community")); }
+    for (const bad of [5, "x", [], {}, { type: "scene" }, { name: "A", type: "video", url: "file:///x" }, { name: "A", type: "scene", colors: ["#123456"], layers: [{ kind: "x" }] }, { name: "A", type: "image", file: 5 }]) { const env = boot({ store: saved(bad, { myBackgrounds: [{ id: "a", back: bad }] }) }); assert.equal(drawnBack(chatOf(env).tree).length, 0); const page = env.settings(); const control = all(page.tree, n => n.props.label === "Community Backgrounds")[0]; (control.props.onValueChange || control.props.onPress)(true); page.render(); all(page.tree, n => n.props.label === "Browse backgrounds")[0].props.onPress(); page.render(); assert(texts(page.tree).includes("Community")); }
     const mine = [{ id: "a", back: LINK }], crash = boot({ store: saved(LINK, { myBackgrounds: mine, booting: true, enabled: true }) }); assert.equal(crash.store.safeMode, true); assert.equal(crash.store.background, null); assert.deepEqual(crash.store.myBackgrounds, mine);
     const reset = boot({ store: saved(LINK, { myBackgrounds: mine }) }); reset.press("Reset to normal Discord"); assert.equal(reset.store.background, null); assert.deepEqual(reset.store.myBackgrounds, mine);
     const off = backgrounds({ store: { enabled: false } }); off.tap("Apply Embers"); assert.equal(off.store.background.name, "Embers"); assert(off.env.toasts.pop().includes("when Dewglass is on"));
@@ -1643,12 +1655,10 @@ function distraSettings() {
     opt.props = { SETTING_RENDERER_CONFIG: { SETTING_RENDERER_CONFIG: config }, getRootNavigationRef: { getRootNavigationRef: () => ({ navigate: (...a) => went.push(a) }) } };
     return { went, config, builders, opt, sections: () => [{ label: "Account Settings", settings: ["ACCOUNT"] }, { label: "Distra", settings: ["DISTRA_PLUGINS"] }, { settings: ["LOGOUT"] }] };
 }
-test("backgrounds: the row in Discord's Settings sits with Distra, opens the page, and stays away when a part is missing", () => {
+test("backgrounds: Discord Settings receives no extra row patch while backgrounds are disabled", () => {
     const d = distraSettings(), env = boot(d.opt), sections = d.sections(); d.builders.createList({ sections }); d.builders.createList({ sections });
-    assert.deepEqual(sections.map(s => s.settings.length), [1, 2, 1], "one row, nothing else changed"); const key = sections[1].settings[1], made = d.config[key]; assert.equal(made.useTitle(), "Community Backgrounds"); assert.equal(made.usePredicate(), true);
-    made.onPress(); assert.equal(d.went[0][0], "VendettaCustomPage"); assert.equal(d.went[0][1].title, "Community Backgrounds"); const page = mount(createElement(d.went[0][1].render, {})); assert(all(page.tree, n => n.props.accessibilityLabel === "Apply Night Rain").length); assert.equal(all(page.tree, n => n.props.label === "Back to Dewglass settings").length, 0);
-    env.plugin.onUnload(); assert.equal(made.usePredicate(), false, "hidden after unload, while an open screen can still hold it"); made.onPress(); assert.equal(d.went.length, 1); const after = d.sections(); d.builders.createList({ sections: after }); assert.equal(after[1].settings.length, 1);
-    for (const part of ["VendettaCustomPage", "nav", "section"]) { const e = distraSettings(); if (part === "nav") delete e.opt.props.getRootNavigationRef; else delete e.config[part]; boot(e.opt); const list = part === "section" ? [{ label: "Account Settings", settings: ["ACCOUNT"] }] : e.sections(); e.builders.createList({ sections: list }); assert(list.every(s => s.settings.length === 1), part); }
+    assert.deepEqual(sections.map(s => s.settings.length), [1, 1, 1]); assert.deepEqual(Object.keys(d.config), ["VendettaCustomPage"]);
+    assert.equal(env.store.communityBackgrounds, false);
 });
 test("backgrounds: nothing goes online before the page opens, and links of others wait for a tap", () => {
     const asked = [], opt = withMedia({ fetcher: url => { asked.push(url); return Promise.resolve({ ok: false }); } }), env = boot(opt); env.settings(); chatOf(env); settingsScreen(env); assert.equal(asked.length, 0);
