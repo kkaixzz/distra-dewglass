@@ -1518,9 +1518,10 @@ test("info: finds a screen that has another file, says so when Settings is close
 // ---- Backgrounds ----
 test("backgrounds: disabled by default and a failed launch disables the feature", () => {
     const store = { background: { type: "video", url: "https://invalid.example/clip.mp4" }, myBackgrounds: [{ id: "keep", back: { name: "Saved" } }] };
-    const env = boot({ store });
+    let requests = 0;
+    const env = boot({ store, fetcher: () => { requests++; throw new Error("network should remain unused"); } });
     assert.equal(env.store.communityBackgrounds, false); assert.equal(env.store.background.url, store.background.url);
-    assert.equal(drawnBack(chatOf(env).tree).length, 0); assert.equal(env.fetches.length, 0);
+    assert.equal(drawnBack(chatOf(env).tree).length, 0); assert.equal(requests, 0);
     const control = all(env.settings().tree, n => n.props.label === "Community Backgrounds")[0]; assert(control);
     const crash = boot({ store: { communityBackgrounds: true, background: { ...LINK }, myBackgrounds: store.myBackgrounds, booting: true, enabled: true } });
     assert.equal(crash.store.communityBackgrounds, false); assert.equal(crash.store.background, null); assert.deepEqual(crash.store.myBackgrounds, store.myBackgrounds);
