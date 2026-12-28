@@ -4,7 +4,7 @@ Gives Discord on your iPhone a clean glass look: floating glass bars, calm wallp
 
 **Only you see it.** Your account, messages and settings on Discord are not changed.
 
-> **Not tried on a real iPhone yet.** It passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
+> **Version 2.1.0 has not been tried on a real iPhone yet.** It fixes what screenshots of 2.0.0 on an iPhone showed, and passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
 
 ## Install
 
@@ -28,12 +28,13 @@ Opening the address in a browser shows an error. That is normal: it is a folder,
 | --- | --- |
 | Floating bar | The bar at the bottom of the main screen becomes a glass pill |
 | Chat input | The box you type in becomes floating glass |
-| Headers | A solid background in the color of the preset, with a hairline below |
+| Headers | A solid background in the color of the preset, with a hairline below. The header of a chat is see-through and has no line |
 | Cards and lists | Solid cards with one corner size and hairline edges |
 | Sheets | Panels that slide up get a glass background |
 | Buttons | Clear accent colors and quiet edges. Their shape stays the same |
-| Colors | Text, backgrounds and accent across the whole app |
-| Chat wallpaper | A soft gradient behind messages |
+| Colors | Text, backgrounds and accent across the whole app. The clock and battery are light on dark presets, and a black or grey profile banner gets a color of the preset |
+| Chat wallpaper | One soft gradient behind the header, the messages and the chat input |
+| Server and channel lists | The same soft glow behind your lists, at half strength so names stay readable |
 | Tint my messages | A light tint and a colored line on messages you sent |
 | Launch screen | About a second when Discord starts. It never blocks touches |
 
@@ -63,6 +64,9 @@ The **Status** section in the settings lists every area, whether it was hooked, 
 - **It is not a separate app.** It runs inside Discord.
 - **The home screen icon stays**, and so does the first splash screen. iOS shows those before any plugin loads, and the Dewglass launch screen comes right after.
 - **No message bubbles.** Discord draws messages with native code that a plugin cannot reshape. Your own messages get a tint instead.
+- **The dark strip above your own profile stays.** It is the gap iOS leaves above a sheet, and Discord gives a plugin no way to color it.
+- **A profile banner you chose yourself stays as it is**, picture or color.
+- **The clock can be black for a moment at the very start**, before Discord loads plugins.
 - **Screens that are already open** can keep parts of the old look until you reload Discord.
 - **It uses Distra's theme system.** While Dewglass is on, it replaces your Distra theme. Turning it off brings your theme back.
 - **It does not follow light and dark mode by itself.** Choose Frost for a light look.
@@ -72,6 +76,8 @@ The **Status** section in the settings lists every area, whether it was hooked, 
 
 - How it looks and how smoothly it scrolls, with blur on and off
 - Whether the launch screen appears at the right moment
+- The see-through chat header, the fade behind the chat input and the glow behind the lists, which are new in 2.1.0
+- The server list, if Discord has given you its test with a home drawer. That version paints its own flat color
 - Whether each patch reaches every screen that uses the component
 - iPad, and Discord versions other than 354
 
@@ -87,6 +93,6 @@ It makes no network requests, does not track you and does not read your login to
 node tests/test.js
 ```
 
-They run the plugin in a simulated Discord and cover missing and broken modules, turning off, reset, safe mode, the launch screen, updates while Discord is open, reuse of glass while scrolling, settings, and text contrast for every preset.
+They run the plugin in a simulated Discord and cover missing and broken modules, turning off, reset, safe mode, the launch screen, updates while Discord is open, reuse of glass while scrolling, the wallpaper behind chats and lists, the clock and battery, settings, and text contrast for every preset.
 
 [Changelog](CHANGELOG.md)

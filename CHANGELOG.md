@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.0
+
+Fixes for what screenshots of 2.0.0 on an iPhone showed. Your settings are kept.
+
+- The clock, signal and battery are light on dark presets, also when Discord or iOS is set to light. Turning Dewglass off gives them back to Discord
+- A chat is one surface: one wallpaper from the top edge to the bottom. The flat header, the line below it and the flat band behind the chat input are gone
+- Messages fade into the wallpaper itself, also with the keyboard open
+- The server and channel lists have the same glow as chats, at half strength. It has its own switch. The channel panel and the glass bar are as see-through as before
+- A profile banner without a chosen color no longer turns black or grey when the avatar is dark. It gets a color of the preset. Banners and colors people chose are not touched
+- If Discord changes one of the new places, only that part falls back to how 2.0.0 looked
+
+Tested in a simulated Discord only. 2.1.0 itself is not confirmed on a real iPhone yet.
+
 ## 2.0.0
 
 A cleaner look, smoother scrolling and safer updates. Your settings from 1.0.0 are kept.

@@ -17,8 +17,17 @@ const P = {
     group: "design/components/TableRow/native/TableRowGroup.native.tsx",
     sheet: "design/components/Sheet/native/BottomSheet.native.tsx",
     blur: "modules/visual_effect_view/native/VisualEffectView.tsx",
-    index: "design/native.tsx"
+    index: "design/native.tsx",
+    screen: "modules/main_tabs_v2/native/channel/StandaloneChannelScreen.tsx",
+    view: "modules/chat/native/ChatView.tsx",
+    fade: "modules/chat_input/native/ChatInputScrimGradient.tsx",
+    channels: "modules/channel_list_v2/native/components/ChannelListPanelBackdrop.tsx",
+    panel: "modules/main_tabs_v2/native/panels/MainTabsNavigatorPanel.tsx",
+    status: "modules/status_bar/native/components/ThemedStatusBar.tsx",
+    profile: "modules/profile_customization/native/ProfileCustomizationUtils.tsx"
 };
+/** Every patch Dewglass makes when nothing is missing. */
+const HOOKS = 17;
 const PRESETS = ["dew", "dusk", "moss", "ember", "ink", "frost"];
 
 // ---- A very small React ----
@@ -157,15 +166,29 @@ function makeDiscord(opt = {}) {
         [P.bar]: { default: memo(p => h("Masked", { ...p })) },
         [P.shade]: { default: memo(() => h(Fragment, { children: [h("View", { style: [{}, { opacity: 0 }], pointerEvents: "box-only" }), h("Gradient", { style: [{ position: "absolute" }] }), h("View", { style: [{ position: "absolute" }] })] })) },
         [P.constants]: { YOU_BAR_HEIGHT: 56 },
-        [P.chat]: { default: memo(() => h("Context", { channel: 1 }, h("View", { children: [null, h("Uploads", {}), h("Wrap", {}, h(Fragment, { children: [false, h("Scrim", {}),
+        [P.chat]: { default: memo(p => h("Context", { channel: 1 }, h("View", { children: [p.typing ? h("View", { key: "typing", style: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "flat" }, pointerEvents: "none" }) : null, h("Uploads", {}), h("Wrap", {}, h(Fragment, { children: [false, h("Scrim", {}),
             h("View", { style: [{ backgroundColor: "x", borderRadius: 24 }, false, false], onStartShouldSetResponder() { }, onResponderRelease() { }, onLayout() { }, children: [h("Reply", {}), false, h("View", {}, h("TextInput", { key: "field" }))] }), false] }))] }))) },
         [P.header]: { Header: memo(p => h("View", { style: [{ minHeight: 44 }, p.style] })) },
         [P.card]: { Card },
         [P.group]: { TableRowGroup: group },
         [P.sheet]: { BottomSheet: p => h("Sheet", p) },
         [P.blur]: { default: p => h("NativeBlur", p) },
-        [P.index]: {}
+        [P.index]: {},
+        [P.screen]: { default: memo(p => h("Surface", { name: "channel_screen", style: ["container", undefined], children: h(Fragment, { children: [
+            h(ChatHeader, { channelId: p.channelId, frame: p.frame }),
+            h("TTIView", { name: "chat_container", style: { flex: 1, backgroundColor: "content" }, children: h(files[P.view].default, { channelId: p.channelId }) })] }) })) },
+        [P.view]: { default: memo(p => h("Profiler", { children: [h("Tracker", {}), p.disableGradient ? null : h("ThemedGradient", { absolute: true }), h("Messages", {})] })) },
+        [P.fade]: { ChatInputScrimGradient: p => h("View", { style: { position: "absolute", top: -27, left: 0, right: 0, bottom: 0 }, pointerEvents: "none",
+            children: [h("Gradient", { colors: ["clear", p.scrimBase], style: { height: p.gradientHeight } }), h("View", { style: { flex: 1, backgroundColor: p.scrimBase } })] }) },
+        [P.channels]: { default: p => h("View", { style: ["panel"], children: [h("ThemedGradient", { offsetX: 72, offsetY: 47 }), h("View", { pointerEvents: "none", style: { position: "absolute", backgroundColor: "PANEL_BG" } }), h("View", { style: { flex: 1 }, children: p.children })] }) },
+        [P.panel]: { default: memo(() => h("Provider", { value: 1, children: [null, h("Gesture", { children: h("View", { style: [{ flex: 1 }, { backgroundColor: "LOWEST" }], collapsable: false, children: h("Coachmark", { children: "tabs" }) }) })] })) },
+        [P.status]: { default: () => h("StatusBar", { barStyle: opt.discordTheme === "light" ? "dark-content" : "light-content" }) },
+        [P.profile]: { useUserProfileBannerBackgroundColor: p => p.displayProfile && p.displayProfile.primaryColor != null ? p.displayProfile.primaryColor : p.guess }
     };
+    function ChatHeader(p) {
+        React.useState(0); // the real one uses hooks too
+        return h(Fragment, { children: [h("TTIView", { name: "channel_header", style: ["header", { backgroundColor: "content" }], children: "title" }), p.frame] });
+    }
     if (opt.hubCopy) Object.assign(files[P.index], { Card, TableRowGroup: group });
     else Object.defineProperty(files[P.index], "Card", { get: () => files[P.card].Card, enumerable: true });
     const rows = { TableRow: p => h("Row", p, p.label, p.subLabel), TableRowGroup: p => h("Group", p), Stack: "Stack" };
@@ -185,6 +208,9 @@ function boot(opt = {}) {
     const RN = {
         View: "View", Text: "Text", Image: "Image", ScrollView: "ScrollView", TextInput: "TextInput", TouchableOpacity: "Touchable", processColor: c => "n" + c, StyleSheet: { hairlineWidth: 0.33 },
         Animated: { View: "AnimatedView", Value: class { constructor(v) { this.v = v; } setValue(v) { this.v = v; } interpolate() { return this; } }, timing: value => ({ start() { if (opt.animationFails) throw new Error("no animation"); value.animated = true; } }) },
+        Dimensions: { get: () => ({ width: 390, height: 844 }) },
+        StatusBar: opt.noStatusBar ? undefined : { style: "default", setBarStyle(style) { RN.StatusBar.style = style; } },
+        Keyboard: opt.noKeyboard ? undefined : { on: new Map(), addListener(name, f) { RN.Keyboard.on.set(name, f); return { remove: () => RN.Keyboard.on.delete(name) }; } },
         AppRegistry: opt.noRegistry ? {} : reg,
         AppState: { currentState: opt.appState || "active", addEventListener: (n, f) => { listeners.add(f); return { remove: () => listeners.delete(f) }; } }
     };
@@ -208,7 +234,7 @@ function boot(opt = {}) {
         metro: {
             common: { React, ReactNative: RN, clipboard: { setString: t => copied.push(t) } },
             findByName: n => n === "RowManager" && !opt.noRows ? discord.RowManager : undefined,
-            findByStoreName: n => { lookups[n] = (lookups[n] || 0) + 1; return n === "UserStore" ? { getCurrentUser: () => discord.me } : n === "ThemeStore" ? { theme: "darker" } : undefined; },
+            findByStoreName: n => { lookups[n] = (lookups[n] || 0) + 1; return n === "UserStore" ? { getCurrentUser: () => discord.me } : n === "ThemeStore" ? { theme: opt.discordTheme || "darker" } : undefined; },
             findByProps: (...p) => opt.noSettingsUi ? undefined : p.includes("TableSwitchRow") ? discord.switches : discord.rows
         }
     };
@@ -216,7 +242,7 @@ function boot(opt = {}) {
     const plugin = new Function("globalThis", "setTimeout", "clearTimeout", "Date", "fetch", "XMLHttpRequest", "WebSocket", "return vendetta=>{return " + code + "\n}")(
         G, time.setTimeout, time.clearTimeout, FakeDate, ...Array(3).fill(() => { throw new Error("network used"); }))(vendetta);
     plugin.onLoad();
-    const env = { plugin, store, time, discord, patcher, state, reg, listeners, lookups, toasts, copied, G, files: discord.files };
+    const env = { plugin, store, time, discord, patcher, state, reg, listeners, lookups, toasts, copied, G, RN, files: discord.files };
     env.settings = () => mount(createElement(plugin.settings, {}));
     env.status = () => { const s = env.settings(); return Object.fromEntries(all(s.tree, n => n.type === "Row").map(n => [n.props.label, n.props.subLabel])); };
     env.press = (label, value) => {
@@ -224,12 +250,14 @@ function boot(opt = {}) {
         assert(node, "no control " + label);
         (node.props.onValueChange || node.props.onPress)(value);
     };
+    env.picture = () => env.state.installed["plugin:dewglass"].manifest.picture;
     env.theme = () => env.state.installed["plugin:dewglass"].manifest.main;
     env.bar = () => mount(createElement(env.files[P.bar].default, { barWidth: 300 })).tree;
     return env;
 }
 /** Every function a patch could touch, to prove that turning off brings the originals back. */
-const originals = d => [d.files[P.bar].default.type, d.files[P.shade].default.type, d.files[P.chat].default.type, d.files[P.header].Header.type, d.files[P.card].Card, d.files[P.group].TableRowGroup, d.files[P.sheet].BottomSheet, d.RowManager.prototype.generate];
+const originals = d => [d.files[P.bar].default.type, d.files[P.shade].default.type, d.files[P.chat].default.type, d.files[P.header].Header.type, d.files[P.card].Card, d.files[P.group].TableRowGroup, d.files[P.sheet].BottomSheet, d.RowManager.prototype.generate,
+    d.files[P.screen].default.type, d.files[P.view].default.type, d.files[P.fade].ChatInputScrimGradient, d.files[P.channels].default, d.files[P.panel].default.type, d.files[P.status].default, d.files[P.profile].useUserProfileBannerBackgroundColor];
 const row = (env, author = "1", more = {}) => new env.discord.RowManager().generate({ rowType: 1, message: { author: { id: author } }, ...more });
 const glassIn = tree => all(tree, n => n.type === "View" && flat(n.props.style).zIndex === -1);
 const bodyOf = tree => flat(all(glassIn(tree), n => n.key === "body")[0].props.style).backgroundColor;
@@ -252,7 +280,8 @@ test("no network calls, no token, no hidden code", () => {
 // ---- Normal start ----
 test("starts by itself and hooks every area", () => {
     const env = boot(), s = env.status();
-    for (const label of ["Floating bar", "Fade under the bar", "Chat input", "Headers", "Cards", "Settings groups", "Sheets", "My messages"]) assert(s[label].startsWith("hooked"), label + ": " + s[label]);
+    for (const label of ["Floating bar", "Fade under the bar", "Chat input", "Headers", "Cards", "Settings groups", "Sheets", "My messages", "Chat screen", "Chat picture", "Fade above the chat input", "Background while someone types",
+        "Channel list", "Server list", "Status bar", "Status bar of the main screen", "Profile banner"]) assert(s[label].startsWith("hooked"), label + ": " + s[label]);
     assert.equal(env.state.selected, "plugin:dewglass");
     assert.equal(s["Native blur"], "found");
     assert.equal(s["Colors and wallpaper"], "applied");
@@ -340,7 +369,7 @@ function readPng(url) {
 }
 test("wallpaper is a valid, smooth picture made on the device", () => {
     for (const preset of PRESETS) {
-        const pic = readPng(boot({ store: { preset } }).theme().background.url);
+        const pic = readPng(boot({ store: { preset } }).picture());
         assert.deepEqual([pic.width, pic.height], [60, 130]);
         for (let y = 1; y < 130; y++) for (let x = 1; x < 60; x++) {
             const here = pic.at(x, y), left = pic.at(x - 1, y), up = pic.at(x, y - 1);
@@ -370,7 +399,7 @@ test("theme values are all plain colors", () => {
 });
 test("surfaces Discord draws without blur are solid, so nothing shows through", () => {
     for (const id of PRESETS) for (const [name, v] of Object.entries(boot({ store: { preset: id, strength: 100 } }).theme().semantic))
-        if (/BACKGROUND/.test(name) && !/^MESSAGE_/.test(name)) assert.equal(v.length, 7, name + " " + v);
+        if (/BACKGROUND/.test(name) && !/^MESSAGE_/.test(name) && name !== "MOBILE_KEYBOARD_GAP_BACKGROUND") assert.equal(v.length, 7, name + " " + v);
 });
 test("text stays readable on every surface, the wallpaper and the glass, in every preset, strength, tint and accent", () => {
     let worst = [99], glassWorst = [99];
@@ -380,7 +409,7 @@ test("text stays readable on every surface, the wallpaper and the glass, in ever
         const looks = [...accents.map(accent => ({ accent })), ...tints.map(tint => ({ tint })), ...[0, 25, 80, 100].map(strength => ({ strength }))];
         for (const more of looks) {
             const env = boot({ store: { preset, ...more } }), m = env.theme(), s = m.semantic, name = preset + " " + JSON.stringify(more);
-            const pic = readPng(m.background.url), light = m.type === "light";
+            const pic = readPng(env.picture()), light = m.type === "light";
             // Main text, Discord's fainter grey text, and links.
             const inks = { text: rgb(light ? "#10192a" : "#f4f7fb"), faint: rgb(light ? "#4a566a" : m.raw.NEUTRAL_24), link: rgb(s.TEXT_LINK) };
             const glass = bodyOf(env.bar());
@@ -392,6 +421,13 @@ test("text stays readable on every surface, the wallpaper and the glass, in ever
                     check(ratio(color, cover(wall, s.MESSAGE_MENTIONED_BACKGROUND_DEFAULT)), name + " " + ink + " on a mention");
                     check(ratio(color, cover(wall, glass)), name + " " + ink + " on glass");
                 }
+            }
+            // Lists: half the glow on Discord's two flat list colors, with the grey it uses for read channels.
+            const quiet = rgb(m.raw[light ? "NEUTRAL_50" : "NEUTRAL_29"]);
+            for (const step of light ? [1, 4, 6] : [86, 92]) for (let y = 0; y < 130; y += 5) for (let x = 0; x < 60; x += 5) {
+                const flat = rgb(m.raw["NEUTRAL_" + step]), seen = pic.at(x, y).map((v, i) => (v + flat[i]) / 2);
+                check(ratio(inks.text, seen), name + " text on a list");
+                check(ratio(quiet, seen), name + " read channels on a list");
             }
             // Glass over the worst case: a white (or black) picture right behind it.
             const hard = ratio(inks.text, cover(light ? [0, 0, 0] : [255, 255, 255], glass));
@@ -464,6 +500,150 @@ test("installing, updating or turning on while Discord is open never touches the
     }
 });
 
+// ---- Chat, lists, status bar and profile ----
+const show = (env, file, props, name = "default") => mount(createElement(env.files[file][name], props || {})).tree;
+const pictures = tree => all(tree, n => n.type === "Image");
+test("a chat is one surface: one wallpaper behind header, messages and input", () => {
+    const env = boot(), tree = show(env, P.screen, { channelId: "5" });
+    assert.equal(pictures(tree).length, 1, "drawn once, not again by the chat inside");
+    assert.equal(pictures(tree)[0].props.source.uri, env.picture());
+    const back = all(tree, n => n.key === "dewglass")[0];
+    assert.equal(back.props.style.zIndex, -1);
+    assert.equal(back.props.pointerEvents, "none");
+    for (const name of ["channel_header", "chat_container"]) assert.equal(flat(all(tree, n => n.props.name === name)[0].props.style).backgroundColor, "transparent", name);
+    assert.equal(all(tree, n => n.type === "Messages").length, 1);
+    assert(texts(tree).includes("title"));
+    const s = env.theme().semantic;
+    for (const name of ["STANDALONE_CHANNEL_HEADER_BORDER", "MOBILE_KEYBOARD_GAP_BACKGROUND"]) assert.equal(opacityOf(s[name]), 0, name);
+    const under = readPng(env.theme().background.url);
+    assert.deepEqual([under.width, under.height, under.at(0, 0)[3], env.theme().background.opacity], [1, 1, 0, 1], "nothing a second time behind the list");
+});
+test("the chat header stays one component, so React does not restart it", () => {
+    const env = boot(), header = () => env.files[P.screen].default.type({ channelId: "5" }).props.children.props.children[0].type;
+    assert.equal(header(), header());
+});
+test("a chat beside the channel list keeps Discord's own frame and still gets a wallpaper", () => {
+    const env = boot(), tree = show(env, P.screen, { channelId: "5", frame: createElement("Frame", {}) });
+    assert.equal(flat(all(tree, n => n.props.name === "channel_header")[0].props.style).backgroundColor, "content");
+    assert.equal(pictures(tree).length, 1);
+});
+test("chats opened elsewhere draw their own wallpaper, unless the screen has its own background", () => {
+    const env = boot(), tree = show(env, P.view);
+    assert.equal(pictures(tree).length, 1);
+    assert.equal(all(tree, n => n.type === "ThemedGradient").length, 1);
+    assert.equal(pictures(show(env, P.view, { disableGradient: true })).length, 0);
+});
+test("without the chat hook, Distra draws the wallpaper behind the messages as before", () => {
+    const env = boot({ missing: [P.view] });
+    assert.equal(env.theme().background.url, env.picture());
+    assert.equal(env.theme().semantic.MOBILE_KEYBOARD_GAP_BACKGROUND, undefined);
+    assert.equal(env.files[P.fade].ChatInputScrimGradient({ gradientHeight: 55, scrimBase: "flat" }).props.children.length, 2);
+});
+test("messages fade into the wallpaper itself, not into a flat band", () => {
+    for (const preset of PRESETS) {
+        const env = boot({ store: { preset } }), page = mount(createElement(env.files[P.fade].ChatInputScrimGradient, { gradientHeight: 55, scrimBase: "flat" }));
+        assert.equal(page.tree.props.style.top, -27, "same place as Discord's");
+        assert.equal(all(page.tree, n => n.props.style && n.props.style.backgroundColor === "flat").length, 0);
+        const area = all(page.tree, n => n.props.onLayout)[0];
+        area.props.onLayout({ nativeEvent: { layout: { height: 111 } } });
+        page.render();
+        const strip = readPng(pictures(page.tree)[0].props.source.uri), wall = readPng(env.picture());
+        let last = -1;
+        for (let y = 0; y < strip.height; y++) {
+            const a = strip.at(0, y)[3]; assert(a >= last); last = a;
+            // The strip is 112 points high and ends above the 34 free points of an 844 point screen.
+            const at = (844 - 34 - 112 + 112 * (y + 0.5) / strip.height) / 844;
+            for (const x of [0, 0.5, 1]) {
+                const mine = strip.at(Math.round(x * 29), y), there = wall.at(Math.round(x * 59), Math.round(at * 129));
+                there.forEach((v, i) => assert(Math.abs(v - mine[i]) <= 3, preset + " differs from the wallpaper: " + mine + " and " + there));
+            }
+        }
+        assert(strip.at(0, 0)[3] < 12); assert.equal(last, 255);
+    }
+});
+test("with the keyboard open the fade uses the part of the wallpaper behind it, and stops listening when it closes", () => {
+    const env = boot(), page = mount(createElement(env.files[P.fade].ChatInputScrimGradient, { gradientHeight: 55, scrimBase: "flat" }));
+    const wall = readPng(env.picture()), keys = env.RN.Keyboard.on;
+    const last = () => { page.render(); const s = readPng(pictures(page.tree)[0].props.source.uri); return s.at(0, s.height - 1); };
+    const closeTo = (got, y) => wall.at(0, Math.round(y / 844 * 129)).forEach((v, i) => assert(Math.abs(v - got[i]) <= 4, got + " at " + y));
+    closeTo(last(), 809);
+    keys.get("keyboardWillShow")({ endCoordinates: { height: 336 } });
+    closeTo(last(), 507);
+    keys.get("keyboardWillHide")();
+    closeTo(last(), 809);
+    page.unmount();
+    assert.equal(keys.size, 0);
+    const bare = boot({ noKeyboard: true });
+    assert.equal(pictures(show(bare, P.fade, { gradientHeight: 55 }, "ChatInputScrimGradient")).length, 1);
+});
+test("the background while someone types uses the wallpaper too", () => {
+    const env = boot(), typing = all(show(env, P.chat, { typing: true }), n => n.key === "typing")[0];
+    assert.equal(typing.props.style.backgroundColor, "transparent");
+    assert.equal(readPng(pictures(typing)[0].props.source.uri).at(0, 0)[3], 255);
+    assert.equal(all(show(env, P.chat), n => n.key === "typing").length, 0);
+});
+test("lists get the same glow at the same place, and keep their own color and content", () => {
+    const env = boot(), list = show(env, P.channels, { children: "channels" });
+    const tint = list.props.children[1], glow = pictures(list)[0].props;
+    assert.equal(tint.props.style.backgroundColor, "PANEL_BG");
+    assert.deepEqual([glow.style.left, glow.style.top, glow.style.width, glow.style.height, glow.style.opacity], [-72, -47, 390, 844, 0.5]);
+    assert.deepEqual(texts(list), ["channels"]);
+    const box = all(show(env, P.panel), n => n.props.collapsable === false)[0];
+    assert.equal(box.props.children[0].type, "Coachmark", "content stays first");
+    assert.equal(box.props.children[1].props.style.zIndex, -1);
+    assert.equal(box.props.style[1].backgroundColor, "LOWEST");
+    assert.equal(env.files[P.channels].default({}).props.children[1].props.children, env.files[P.channels].default({}).props.children[1].props.children, "shared while scrolling");
+});
+test("clock and battery are light on dark presets, also when Discord is set to light", () => {
+    for (const preset of PRESETS) {
+        const env = boot({ store: { preset }, discordTheme: "light" }), want = preset === "frost" ? "dark-content" : "light-content";
+        assert.equal(env.RN.StatusBar.style, want);
+        env.RN.StatusBar.setBarStyle("dark-content"); // what Discord asks for
+        assert.equal(env.RN.StatusBar.style, want);
+        assert.equal(show(env, P.status).props.barStyle, want);
+    }
+    const dark = boot({ store: { preset: "frost" } });
+    assert.equal(show(dark, P.status).props.barStyle, "dark-content", "Frost on a dark Discord");
+    dark.RN.StatusBar.setBarStyle("light-content");
+    assert.equal(dark.RN.StatusBar.style, "light-content", "photos and videos keep light icons");
+});
+test("clock and battery follow a new preset, and Discord again after turning off", () => {
+    const env = boot({ discordTheme: "light" });
+    env.press("Frost (light)"); env.time.tick(300);
+    assert.equal(env.RN.StatusBar.style, "dark-content");
+    env.press("Dusk"); env.time.tick(300);
+    assert.equal(env.RN.StatusBar.style, "light-content");
+    env.plugin.onUnload();
+    assert.equal(env.RN.StatusBar.style, "dark-content");
+    const dark = boot({ store: { preset: "frost" } }); dark.press("Colors", false); dark.time.tick(300);
+    assert.equal(dark.RN.StatusBar.style, "light-content");
+});
+test("a black or grey profile banner gets the preset's color, a chosen or colorful one stays", () => {
+    const env = boot({ store: { preset: "dusk" } }), color = p => env.files[P.profile].useUserProfileBannerBackgroundColor(p);
+    assert.equal(color({ guess: 0x151313 }), 0x422b7d);
+    assert.equal(color({ guess: 0x808080, displayProfile: {} }), 0x422b7d);
+    assert.equal(color({ guess: 0xc04488 }), 0xc04488);
+    assert.equal(color({ guess: 0x151313, displayProfile: { primaryColor: 0 } }), 0);
+    assert.equal(color({ guess: undefined }), undefined);
+});
+test("new areas leave changed components alone", () => {
+    const discord = makeDiscord();
+    discord.files[P.screen].default.type = () => createElement("NewScreen", {});
+    discord.files[P.view].default.type = () => createElement("NewView", { children: "x" });
+    discord.files[P.fade].ChatInputScrimGradient = () => null;
+    discord.files[P.channels].default = () => createElement("NewList", {});
+    discord.files[P.panel].default.type = () => null;
+    discord.files[P.status].default = () => null;
+    const env = boot({ discord });
+    assert.equal(env.files[P.screen].default.type({}).type, "NewScreen");
+    assert.equal(env.files[P.view].default.type({}).type, "NewView");
+    assert.equal(env.files[P.fade].ChatInputScrimGradient({}), null);
+    assert.equal(env.files[P.channels].default({}).type, "NewList");
+    assert.equal(env.files[P.panel].default.type({}), null);
+    assert.equal(env.files[P.status].default(), null);
+    assert(!("Error" in env.status()));
+});
+
 // ---- Off, on and reset ----
 test("turning off restores every function and the old theme, and on works again", () => {
     const discord = makeDiscord(), before = originals(discord);
@@ -476,7 +656,7 @@ test("turning off restores every function and the old theme, and on works again"
     assert.equal(themeState.selected, "mine");
     assert(!themeState.installed["plugin:dewglass"]);
     env.press("Dewglass", true);
-    assert.equal(env.patcher.active(), 8);
+    assert.equal(env.patcher.active(), HOOKS);
     assert.equal(themeState.selected, "plugin:dewglass");
 });
 test("unloading the plugin restores everything and leaves no timers", () => {
@@ -517,6 +697,7 @@ test("reset turns it off, clears settings and stays off after a restart", () => 
 test("every area can be turned off by itself", () => {
     const env = boot();
     const off = { "Floating bar": () => env.files[P.bar].default.type({ barWidth: 300 }).type === "Masked", "Sheets": () => !env.files[P.sheet].BottomSheet({}).props.backgroundComponent, "Tint my messages": () => !row(env).backgroundHighlight,
+        "Server and channel lists": () => env.files[P.channels].default({}).props.children[1].props.children === undefined,
         "Headers": () => !env.files[P.header].Header.type({}).props.style[1], "Cards and lists": () => flat(env.files[P.card].Card({}).props.style).borderRadius === undefined, "Chat input": () => !glassIn(mount(createElement(env.files[P.chat].default, {})).tree).length };
     for (const [label, isOff] of Object.entries(off)) { assert(!isOff(), label + " on"); env.press(label, false); assert(isOff(), label + " off"); }
     env.press("Buttons", false); env.press("Chat wallpaper", false); env.press("Colors", false); env.time.tick(500);
@@ -536,7 +717,7 @@ test("a crash while starting leads to safe mode with nothing changed", () => {
     const third = boot({ store });
     assert.equal(third.patcher.active(), 0, "safe mode stays until the person leaves it");
     third.press("Start Dewglass again");
-    assert.equal(third.patcher.active(), 8);
+    assert.equal(third.patcher.active(), HOOKS);
     assert.equal(store.safeMode, false);
 });
 test("a good start, or leaving the app early, does not lead to safe mode", () => {
@@ -568,7 +749,7 @@ for (const [name, file] of Object.entries(P)) test("works without " + name, () =
     if (name === "constants") assert.equal(env.files[P.bar].default.type({ barWidth: 300 }).type, "Masked");
 });
 test("nothing found at all: Discord starts normally and the status says so", () => {
-    const env = boot({ missing: Object.values(P), noRows: true, noThemes: true, noRegistry: true, noSettingsUi: true });
+    const env = boot({ missing: Object.values(P), noRows: true, noThemes: true, noRegistry: true, noSettingsUi: true, noStatusBar: true });
     assert.equal(env.patcher.active(), 0);
     const t = texts(env.settings().tree).join("|");
     assert(t.includes("not found") && t.includes("not available in this version of Distra"));
@@ -582,7 +763,7 @@ test("without Distra's own API, or with a broken search, it does not throw", () 
 test("a broken theme engine leaves the shapes working", () => {
     const env = boot({ themeFails: true });
     assert.equal(env.status()["Colors and wallpaper"], "failed");
-    assert.equal(env.patcher.active(), 8);
+    assert.equal(env.patcher.active(), HOOKS);
 });
 test("a component that changed shape is left alone", () => {
     const discord = makeDiscord();

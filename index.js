@@ -6,7 +6,7 @@
     //
     // Three layers, each of which can fail without the others:
     //   1. Colors and chat wallpaper, through Distra's own theme engine (distra.themes).
-    //   2. Glass shapes, by patching a few Discord components found by their source file path.
+    //   2. Glass shapes and backgrounds, by patching a few Discord components found by their source file path.
     //   3. A short launch screen, through React Native's AppRegistry wrapper.
     // The paths and props were read from Discord 354.6 (the version Distra is built for).
     // Nothing here talks to the network or to your Discord account.
@@ -17,7 +17,7 @@
     //   - One hairline edge and one soft sheen per surface. No shadows under see-through layers.
     //   - Corners come from RADIUS and nowhere else.
 
-    var VERSION = "2.0.0";
+    var VERSION = "2.1.0";
     var THEME_ID = "dewglass";
     /** The id Distra gives a theme that a plugin applies. */
     var OUR_THEME = "plugin:" + THEME_ID;
@@ -33,6 +33,8 @@
     var RADIUS = { control: 14, card: 20, input: 24, sheet: 28 };
     /** Size of the wallpaper picture. It is a smooth gradient, so iOS can scale it up without visible steps. */
     var WALL_WIDTH = 60, WALL_HEIGHT = 130;
+    /** How strong the wallpaper's glow is behind lists. Softer than in chat, because list text is fainter. */
+    var LIST_GLOW = 0.5;
 
     var metro = vendetta.metro;
     var patcher = vendetta.patcher;
@@ -40,7 +42,8 @@
 
     var AREAS = [
         ["colors", "Colors", "Text, backgrounds and accent across the app"],
-        ["wallpaper", "Chat wallpaper", "A soft gradient behind messages"],
+        ["wallpaper", "Chat wallpaper", "One soft gradient from the top of a chat to the bottom"],
+        ["lists", "Server and channel lists", "The same soft glow behind your lists"],
         ["tabBar", "Floating bar", "The bar at the bottom of the main screen"],
         ["chatInput", "Chat input", "The box you type in"],
         ["headers", "Headers", "The bar at the top of screens"],
@@ -73,7 +76,14 @@
         group: "design/components/TableRow/native/TableRowGroup.native.tsx",
         sheet: "design/components/Sheet/native/BottomSheet.native.tsx",
         blur: "modules/visual_effect_view/native/VisualEffectView.tsx",
-        designIndex: "design/native.tsx"
+        designIndex: "design/native.tsx",
+        channelScreen: "modules/main_tabs_v2/native/channel/StandaloneChannelScreen.tsx",
+        chatView: "modules/chat/native/ChatView.tsx",
+        chatFade: "modules/chat_input/native/ChatInputScrimGradient.tsx",
+        channelList: "modules/channel_list_v2/native/components/ChannelListPanelBackdrop.tsx",
+        mainPanel: "modules/main_tabs_v2/native/panels/MainTabsNavigatorPanel.tsx",
+        statusBar: "modules/status_bar/native/components/ThemedStatusBar.tsx",
+        profileColor: "modules/profile_customization/native/ProfileCustomizationUtils.tsx"
     };
 
     var running = false;
@@ -94,6 +104,8 @@
     var Boundary = null;
     var loadedAt = 0;
     var userStore = null;
+    /** True while the clock and battery at the top follow Dewglass and not Discord. */
+    var barChanged = false;
     /** Kept for the whole session: removing the wrapper from a live screen would restart Discord's UI. */
     var launch = { installed: false, armed: false, used: false, rootTag: undefined, state: "Not used" };
 
@@ -329,6 +341,23 @@
             .concat(chunk("IHDR", u32(width).concat(u32(height), [8, hasAlpha ? 6 : 2, 0, 0, 0])), chunk("IDAT", data), chunk("IEND", [])));
     }
 
+    /** Adds one pixel of the wallpaper to `raw`. fx and fy go from 0 to 1 across the screen. */
+    function wallPixel(c, fx, fy, x, y, raw) {
+        var dx = fx - 0.95, dy = (fy - 0.22) * 1.7;
+        var first = 0.7 * Math.exp(-(dx * dx + dy * dy) / 0.32);
+        dx = fx - 0.02;
+        dy = (fy - 0.74) * 1.7;
+        var second = 0.6 * Math.exp(-(dx * dx + dy * dy) / 0.36);
+        // Less than one step of noise. It hides the bands a dark gradient gets on a phone screen.
+        var dither = ((x * 5 + y * 3) % 8) / 8 - 0.44;
+        for (var i = 0; i < 3; i++) {
+            var v = c[0][i] + (c[1][i] - c[0][i]) * fy;
+            v += (c[2][i] - v) * first;
+            v += (c[3][i] - v) * second;
+            raw.push(clamp(Math.round(v + dither), 0, 255));
+        }
+    }
+
     var wallCache = {};
     function wallKey(colors) { return colors.join() + "@" + WALL_WIDTH + "x" + WALL_HEIGHT; }
     function wallpaper(colors) {
@@ -337,26 +366,32 @@
         var c = colors.map(toRgb), raw = [];
         for (var y = 0; y < WALL_HEIGHT; y++) {
             raw.push(0);
-            var fy = y / (WALL_HEIGHT - 1);
-            for (var x = 0; x < WALL_WIDTH; x++) {
-                var fx = x / (WALL_WIDTH - 1);
-                var dx = fx - 0.95, dy = (fy - 0.22) * 1.7;
-                var first = 0.7 * Math.exp(-(dx * dx + dy * dy) / 0.32);
-                dx = fx - 0.02;
-                dy = (fy - 0.74) * 1.7;
-                var second = 0.6 * Math.exp(-(dx * dx + dy * dy) / 0.36);
-                // Less than one step of noise. It hides the bands a dark gradient gets on a phone screen.
-                var dither = ((x * 5 + y * 3) % 8) / 8 - 0.44;
-                for (var i = 0; i < 3; i++) {
-                    var v = c[0][i] + (c[1][i] - c[0][i]) * fy;
-                    v += (c[2][i] - v) * first;
-                    v += (c[3][i] - v) * second;
-                    raw.push(clamp(Math.round(v + dither), 0, 255));
-                }
-            }
+            for (var x = 0; x < WALL_WIDTH; x++) wallPixel(c, x / (WALL_WIDTH - 1), y / (WALL_HEIGHT - 1), x, y, raw);
         }
         return (wallCache[key] = png(WALL_WIDTH, WALL_HEIGHT, false, raw));
     }
+
+    /**
+     * The part of the wallpaper that lies behind the chat input, `from` to `to` (0 to 1 down the screen).
+     * The first `fade` of it goes from clear to solid, so messages melt into the wallpaper.
+     */
+    function wallStrip(colors, from, to, fade, rows) {
+        var c = colors.map(toRgb), raw = [], width = 30;
+        for (var y = 0; y < rows; y++) {
+            raw.push(0);
+            var at = (y + 0.5) / rows, step = fade > 0 ? clamp(at / fade, 0, 1) : 1;
+            var solid = Math.round(255 * step * step * (3 - 2 * step));
+            for (var x = 0; x < width; x++) {
+                wallPixel(c, x / (width - 1), from + (to - from) * at, x, y, raw);
+                raw.push(solid);
+            }
+        }
+        return png(width, rows, true, raw);
+    }
+
+    var clearPicture = null;
+    /** One see-through pixel. */
+    function clearPixel() { return clearPicture || (clearPicture = png(1, 1, true, [0, 0, 0, 0, 0])); }
 
     var sheenPicture = null;
     /** White that fades out downwards: the soft light on top of glass. */
@@ -395,6 +430,9 @@
             set(["MOBILE_CHATINPUT_BORDER_DEFAULT", "MOBILE_CHATINPUT_BORDER_ACTIVE"], look.edge);
         }
         if (on("headers")) set(["MOBILE_HEADER_BORDER"], look.edge);
+        // The chat's own header and the strip by the home indicator belong to the wallpaper: no line, no second color.
+        if (on("headers") || on("wallpaper")) set(["STANDALONE_CHANNEL_HEADER_BORDER"], alpha(look.line, 0));
+        if (ownPicture()) set(["MOBILE_KEYBOARD_GAP_BACKGROUND"], alpha(look.ground, 0));
         if (on("cards")) {
             set(["TABLEROW_BACKGROUND_DEFAULT", "CARD_BACKGROUND_DEFAULT", "CARD_SECONDARY_BACKGROUND_DEFAULT"], look.surface);
             set(["TABLEROW_BACKGROUND_PRESSED", "CARD_SECONDARY_BACKGROUND_ACTIVE"], look.raised);
@@ -413,6 +451,12 @@
         return s;
     }
 
+    /**
+     * Dewglass draws the chat wallpaper itself, behind the whole screen. Distra can only draw it behind the
+     * message list, which leaves the header and the bottom flat. That way is only used when the hook is missing.
+     */
+    function ownPicture() { return on("wallpaper") && !!hooks["Chat picture"] && hooks["Chat picture"].state === "hooked"; }
+
     /** Without the picture: that is only made when the theme really has to be applied. */
     function buildManifest() {
         var raw = {};
@@ -422,7 +466,7 @@
             raw.BRAND_360 = look.accentText;
         }
         var main = { type: look.light ? "light" : "dark", raw: raw, semantic: buildSemantic() };
-        var print = crc32(charCodes(JSON.stringify(main) + (on("wallpaper") ? wallKey(look.wall) : ""))).toString(16);
+        var print = crc32(charCodes(JSON.stringify(main) + (on("wallpaper") ? wallKey(look.wall) + ownPicture() : ""))).toString(16);
         return {
             spec: 3, type: "color", id: THEME_ID, version: VERSION, dewglass: VERSION + "-" + print,
             display: { name: "Dewglass", description: "Made by the Dewglass plugin. Turn the plugin off to remove it.", authors: [{ name: "kkaixzz" }] },
@@ -437,7 +481,7 @@
             return;
         }
         try {
-            var wanted = AREAS.some(function (area) { return area[0] !== "messages" && on(area[0]); });
+            var wanted = AREAS.some(function (area) { return area[0] !== "messages" && area[0] !== "lists" && on(area[0]); });
             if (!wanted) {
                 restoreTheme();
                 themeState = "not needed";
@@ -448,13 +492,14 @@
             var id = selected ? selected.id : null;
             // Distra already applied it before the first screen: applying it again would only flash.
             if (id === OUR_THEME && selected.manifest && selected.manifest.dewglass === manifest.dewglass) {
-                var picture = selected.manifest.main && selected.manifest.main.background;
-                if (picture && picture.url) wallCache[wallKey(look.wall)] = picture.url;
+                if (selected.manifest.picture) wallCache[wallKey(look.wall)] = selected.manifest.picture;
                 themeState = "applied";
                 return;
             }
-            // Distra makes the message list see-through and puts this picture behind it.
-            if (on("wallpaper")) manifest.main.background = { url: wallpaper(look.wall), opacity: 0.9 };
+            // Distra makes the message list see-through and puts a picture behind it.
+            if (on("wallpaper")) manifest.main.background = ownPicture() ? { url: clearPixel(), opacity: 1 } : { url: wallpaper(look.wall), opacity: 0.9 };
+            // Kept with the theme, so it does not have to be made again at the next start. Distra ignores it.
+            if (on("wallpaper") || on("lists")) manifest.picture = wallpaper(look.wall);
             if (id !== OUR_THEME) store.previousTheme = id;
             api.applyPluginTheme(THEME_ID, manifest);
             themeState = "applied";
@@ -492,8 +537,32 @@
         // A moment later, so quick taps apply once.
         themeTimer = setTimeout(function () {
             themeTimer = null;
-            if (running) applyTheme();
+            if (!running) return;
+            applyTheme();
+            syncStatusBar();
         }, 200);
+    }
+
+    // ------------------------------------------------------------------
+    // Clock, signal and battery at the top. Discord colors them for its own light or dark setting, so with
+    // Discord on light they are black, also on a dark preset. The iOS appearance itself is not touched.
+
+    function setStatusBar(style) {
+        var bar = Native().StatusBar;
+        if (bar && typeof bar.setBarStyle === "function") bar.setBarStyle(style);
+    }
+
+    function syncStatusBar() {
+        attempt("Status bar", function () {
+            if (on("colors")) {
+                barChanged = true;
+                setStatusBar(look.light ? "dark-content" : "light-content");
+            } else if (barChanged) {
+                barChanged = false;
+                var discord = metro.findByStoreName("ThemeStore");
+                setStatusBar(discord && discord.theme === "light" ? "dark-content" : "light-content");
+            }
+        });
     }
 
     // ------------------------------------------------------------------
@@ -585,6 +654,84 @@
             pointerEvents: "none",
             style: [props.style, { backgroundColor: "transparent", overflow: "hidden", borderTopLeftRadius: RADIUS.sheet, borderTopRightRadius: RADIUS.sheet }]
         }, glass(RADIUS.sheet, 72, { flatBottom: true, minOpacity: 0.84 }));
+    }
+
+    // ------------------------------------------------------------------
+    // Backgrounds
+
+    function screenSize() { return Native().Dimensions.get("window"); }
+
+    /** The wallpaper behind a whole chat. One shared element, so it is not drawn again while scrolling. */
+    function chatPicture(behind) {
+        return perLook("chat" + behind, function () {
+            var RN = Native(), place = fillStyle({ backgroundColor: look.ground });
+            if (behind) place.zIndex = -1;
+            return h(RN.View, { key: "dewglass", pointerEvents: "none", style: place },
+                h(RN.Image, { source: { uri: wallpaper(look.wall) }, resizeMode: "stretch", style: fillStyle({ width: "100%", height: "100%" }) }));
+        });
+    }
+
+    /** The same picture at the same place on the screen, softer, for a panel that starts at x, y. */
+    function listGlow(x, y, behind) {
+        var size = screenSize();
+        return perLook(["list", x, y, size.width, size.height, behind].join(), function () {
+            var place = { position: "absolute", left: -x, top: -y, width: size.width, height: size.height, opacity: LIST_GLOW };
+            if (behind) place.zIndex = -1;
+            return h(Native().Image, { key: "dewglass", source: { uri: wallpaper(look.wall) }, resizeMode: "stretch", accessible: false, style: place });
+        });
+    }
+
+    /** Fills the area behind the chat input with the matching part of the wallpaper. `below` is what lies under it. */
+    function ChatFade(props) {
+        var RN = Native();
+        var height = ReactLib().useState(props.fade + 56);
+        var keyboard = ReactLib().useState(0);
+        ReactLib().useEffect(function () {
+            // The input moves up with the keyboard, the wallpaper stays: use the part that is behind it then.
+            var keys = RN.Keyboard, listening = [];
+            attempt("Keyboard", function () {
+                if (!keys || typeof keys.addListener !== "function") return;
+                listening.push(keys.addListener("keyboardWillShow", function (event) {
+                    var at = event && event.endCoordinates;
+                    keyboard[1](at && at.height > 0 ? Math.round(at.height) : 0);
+                }));
+                listening.push(keys.addListener("keyboardWillHide", function () { keyboard[1](0); }));
+            });
+            return function () { listening.forEach(function (item) { if (item && item.remove) item.remove(); }); };
+        }, []);
+        var screen = screenSize().height;
+        // iPhones without a home button keep 34 points free at the bottom.
+        var end = screen - Math.max(screen >= 780 ? 34 : 0, keyboard[0]) - props.below;
+        var key = ["fade", height[0], props.fade, end, screen].join();
+        var source = perLook(key, function () {
+            return { uri: wallStrip(look.wall, (end - height[0]) / screen, end / screen, props.fade / height[0], clamp(Math.round(height[0] / 3), 8, 48)) };
+        });
+        return h(RN.View, {
+            pointerEvents: "none", style: fillStyle(),
+            onLayout: function (event) {
+                // Steps of 4 points, so a new picture is only made when the input grows by a line.
+                var next = Math.max(4, Math.round(event.nativeEvent.layout.height / 4) * 4);
+                if (next !== height[0]) height[1](next);
+            }
+        }, h(RN.Image, { source: source, resizeMode: "stretch", fadeDuration: 0, style: fillStyle({ width: "100%", height: "100%" }) }));
+    }
+
+    var CLEAR = { backgroundColor: "transparent" };
+    /** Discord's chat header -> the same header without its own background. Kept, so React sees one component. */
+    var clearHeaders = new WeakMap();
+    function clearHeader(Header) {
+        var known = clearHeaders.get(Header);
+        if (known) return known;
+        function ClearHeader(props) {
+            var element = Header(props);
+            if (!on("wallpaper")) return element;
+            return attempt("Chat header", function () {
+                var parts = element.props.children, bar = parts[0];
+                return ReactLib().cloneElement(element, { children: [ReactLib().cloneElement(bar, { style: [bar.props.style, CLEAR] })].concat(parts.slice(1)) });
+            }) || element;
+        }
+        clearHeaders.set(Header, ClearHeader);
+        return ClearHeader;
     }
 
     // ------------------------------------------------------------------
@@ -775,6 +922,98 @@
             return withProps(args, { backgroundComponent: SheetGlass });
         });
 
+        hook("wallpaper", "Chat screen", "after", fromFile(FILES.channelScreen, "default"), function (args, element) {
+            if (!ownPicture()) return undefined;
+            var clone = ReactLib().cloneElement;
+            var next = replaceFirst(element, function (props) {
+                var parts = props.children;
+                return Array.isArray(parts) && parts.length === 2 && !!parts[0] && !!parts[1] && !!parts[1].props && parts[1].props.name === "chat_container";
+            }, function (box) {
+                var header = box.props.children[0], chat = box.props.children[1], view = chat.props.children;
+                // With the chat beside the list (iPad) the header has a frame of its own: leave that as it is.
+                if (!header.props || header.props.frame != null || typeof header.type !== "function" || !view || !view.props) return box;
+                return clone(box, {
+                    children: [
+                        h(clearHeader(header.type), header.props),
+                        // The chat inside is told that its wallpaper is already there.
+                        clone(chat, { style: [chat.props.style, CLEAR], children: clone(view, { dewglassPicture: true }) }),
+                        chatPicture(true)
+                    ]
+                });
+            }, 0);
+            return next === element ? undefined : next;
+        });
+
+        // Chats that open in another place, like a call, draw the wallpaper themselves.
+        hook("wallpaper", "Chat picture", "after", fromFile(FILES.chatView, "default"), function (args, element) {
+            var parts = element && element.props && element.props.children;
+            if (!args[0] || args[0].dewglassPicture || args[0].disableGradient || !Array.isArray(parts) || parts.length !== 3) return undefined;
+            var React = ReactLib();
+            // Takes the place of Discord's own theme gradient, so everything around it keeps its position.
+            return React.cloneElement(element, { children: [parts[0], h(React.Fragment, null, parts[1], chatPicture(false)), parts[2]] });
+        });
+
+        hook("wallpaper", "Fade above the chat input", "after", fromFile(FILES.chatFade, "ChatInputScrimGradient"), function (args, element) {
+            var parts = element && element.props && element.props.children;
+            var first = Array.isArray(parts) && parts[0] && parts[0].props && parts[0].props.style;
+            if (!ownPicture() || !first || !(first.height > 0)) return undefined;
+            return ReactLib().cloneElement(element, { children: h(ChatFade, { fade: first.height, below: args[0] && args[0].inline ? 56 : 0 }) });
+        });
+
+        hook("wallpaper", "Background while someone types", "after", fromFile(FILES.chatInput, "default"), function (args, element) {
+            if (!ownPicture()) return undefined;
+            var next = replaceFirst(element, function (props) {
+                var style = props.style;
+                return props.pointerEvents === "none" && !props.children && !!style && style.position === "absolute" && style.top === 0 && style.bottom === 0 && !!style.backgroundColor;
+            }, function (box) {
+                return ReactLib().cloneElement(box, { style: Object.assign({}, box.props.style, CLEAR), children: h(ChatFade, { fade: 0, below: 0 }) });
+            }, 0);
+            return next === element ? undefined : next;
+        });
+
+        hook("lists", "Channel list", "after", fromFile(FILES.channelList, "default"), function (args, element) {
+            var parts = element && element.props && element.props.children;
+            if (!Array.isArray(parts) || parts.length !== 3 || !parts[0] || !parts[1] || !parts[1].props || !parts[1].props.style) return undefined;
+            // Discord's own gradient, the first part, knows where the panel starts.
+            var at = parts[0].props || {}, clone = ReactLib().cloneElement;
+            return clone(element, { children: [parts[0], clone(parts[1], { children: listGlow(Number(at.offsetX) || 0, Number(at.offsetY) || 0, false) }), parts[2]] });
+        });
+
+        hook("lists", "Server list", "after", fromFile(FILES.mainPanel, "default"), function (args, element) {
+            var next = replaceFirst(element, function (props) {
+                return props.collapsable === false && Array.isArray(props.style) && props.style.length === 2 && !!props.children;
+            }, function (box) {
+                // Last in the list, but drawn behind (zIndex -1), so everything in it keeps its place and state.
+                return ReactLib().cloneElement(box, { children: [].concat(box.props.children, listGlow(0, 0, true)) });
+            }, 0);
+            return next === element ? undefined : next;
+        });
+
+        hook("colors", "Status bar", "before", function () {
+            var bar = Native().StatusBar;
+            return bar && typeof bar.setBarStyle === "function" ? [bar, "setBarStyle"] : null;
+        }, function (args) {
+            // On a light preset, light-content is left alone: Discord uses it on top of photos and videos.
+            var style = look.light ? args[0] === "light-content" ? args[0] : "dark-content" : "light-content";
+            return style === args[0] ? undefined : [style].concat(Array.prototype.slice.call(args, 1));
+        });
+
+        hook("colors", "Status bar of the main screen", "after", fromFile(FILES.statusBar, "default"), function (args, element) {
+            var style = look.light ? "dark-content" : "light-content";
+            if (!element || !element.props || !element.props.barStyle || element.props.barStyle === style) return undefined;
+            return ReactLib().cloneElement(element, { barStyle: style });
+        });
+
+        hook("colors", "Profile banner", "after", fromFile(FILES.profileColor, "useUserProfileBannerBackgroundColor"), function (args, color) {
+            var profile = args[0] && args[0].displayProfile;
+            // A color the person chose is always kept.
+            if (typeof color !== "number" || (profile && profile.primaryColor != null)) return undefined;
+            var parts = toHsl("#" + ("00000" + (color & 0xffffff).toString(16)).slice(-6));
+            // Without one, Discord guesses from the avatar. A dark or grey picture then gives a dead black box.
+            if (parts[1] >= 0.12 && parts[2] >= 0.12) return undefined;
+            return parseInt(look.preset.wall[0].slice(1), 16);
+        });
+
         hook("messages", "My messages", "after", function () {
             var rows = metro.findByName("RowManager");
             return rows && rows.prototype && typeof rows.prototype.generate === "function" ? [rows.prototype, "generate"] : null;
@@ -901,6 +1140,7 @@
             blurState = BlurView ? "found" : "not found, using solid surfaces";
             installHooks();
             applyTheme();
+            syncStatusBar();
         } catch (e) {
             stop();
             note("Start", e);
@@ -911,6 +1151,7 @@
         running = false;
         removeHooks();
         restoreTheme();
+        syncStatusBar();
     }
 
     function markStable() {
