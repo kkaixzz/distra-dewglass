@@ -8,6 +8,8 @@ Stability fix for the 2.6.0 Community Backgrounds release.
 - The feature is enabled explicitly from Dewglass Settings; browsing appears only after enabling it
 - A launch recorded as unsuccessful disables Community Backgrounds and clears the active background selection while preserving saved personal backgrounds
 - Removed the separate Discord Settings row patch; the feature is accessed from Dewglass Settings
+- Opening Dewglass Settings is now guarded: if the screen crashes before its stability window completes, the next load disables Community Backgrounds and clears the selected background while preserving saved personal entries
+- GIF, video, local-file and unverified Discord-native media/picker integrations are disabled; backgrounds use scenes and still images through React Native core components
 - The 2.6.1 build still needs real-device testing on Discord 354.0 / Distra 0.1.4. Simulated tests are not proof of native compatibility
 
 
