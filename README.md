@@ -1,6 +1,6 @@
 # Dewglass for Distra
 
-Gives Discord on your iPhone a clean glass look: floating glass bars, calm wallpapers behind chat, new colors and its own launch screen. It is a plugin for [Distra](https://github.com/Distra-client/Distra-iOS), a Discord client mod for iPhone, and it starts by itself every time Discord does.
+Gives Discord on your iPhone a clean glass look: floating glass bars, calm wallpapers behind chat, new colors and its own launch screen. Community backgrounds are optional and currently limited to scenes and still HTTPS images. It is a plugin for [Distra](https://github.com/Distra-client/Distra-iOS), a Discord client mod for iPhone, and it starts by itself every time Discord does.
 
 **Only you see the look.** Your messages are not changed, and nothing on your Discord account is, with one exception you start yourself: server folders you make in the organizer and then apply.
 
