@@ -2,9 +2,9 @@
 
 Gives Discord on your iPhone a clean glass look: floating glass bars, calm wallpapers behind chat, new colors and its own launch screen. It is a plugin for [Distra](https://github.com/Distra-client/Distra-iOS), a Discord client mod for iPhone, and it starts by itself every time Discord does.
 
-**Only you see it.** Your account, messages and settings on Discord are not changed.
+**Only you see the look.** Your messages are not changed, and nothing on your Discord account is, with one exception you start yourself: server folders you make in the organizer and then apply.
 
-> **Version 2.1.0 has not been tried on a real iPhone yet.** It fixes what screenshots of 2.0.0 on an iPhone showed, and passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
+> **Version 2.2.0 has not been tried on a real iPhone yet.** The server dock and the organizer are new, and pass checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
 
 ## Install
 
@@ -26,6 +26,7 @@ Opening the address in a browser shows an error. That is normal: it is a folder,
 
 | Area | What you get |
 | --- | --- |
+| Server dock | Your servers, folders and direct messages in a glass row above the bar at the bottom, so channel names get the full width |
 | Floating bar | The bar at the bottom of the main screen becomes a glass pill |
 | Chat input | The box you type in becomes floating glass |
 | Headers | A solid background in the color of the preset, with a hairline below. The header of a chat is see-through and has no line |
@@ -39,6 +40,27 @@ Opening the address in a browser shows an error. That is normal: it is a folder,
 | Launch screen | About a second when Discord starts. It never blocks touches |
 
 Each area has its own switch. There are six presets (Dew, Dusk, Moss, Ember, Ink and the light Frost), and you can set the glass strength, the tint and the accent color.
+
+## Server dock
+
+Swipe the row sideways, tap to open, hold a server or folder for its menu. It shows mentions, unread servers and active voice chats. If you prefer the icons down the left side, turn off **Server dock**: the list goes back at once.
+
+If something it needs is missing, or it crashes, Discord's own list stays or comes back by itself. It also steps aside on iPad and while the **Server Drawer** plugin is on, because both use the same place. To drag servers into another order, turn the dock off for a moment.
+
+## Organize servers into folders
+
+In the settings of Dewglass, tap **Organize servers into folders**.
+
+1. Tap **Suggest folders** to group servers that are not in a folder yet, or select several servers yourself and tap **New folder** or **To** a folder you have.
+2. Change names, colors and servers until it is right.
+3. Tap **Review changes** to read exactly what will change, then **Apply to my Discord account**.
+
+Nothing is saved before that last tap. **Undo the last folder change** brings the folders back to how they were, and shows you first what it will do.
+
+- Folders belong to your account, so they change on your computer too. You never leave a server
+- Suggestions come from words in server names and descriptions, on your phone. No server list is sent anywhere, and servers it is not sure about are left alone
+- However many servers you move, it is one save through the function Discord itself uses after you drag a server, never one request per server, and never by itself in the background
+- If you joined or left a server meanwhile, nothing is saved and you are asked to look again
 
 ## Is it real glass?
 
@@ -68,6 +90,8 @@ The **Status** section in the settings lists every area, whether it was hooked, 
 - **A profile banner you chose yourself stays as it is**, picture or color.
 - **The clock can be black for a moment at the very start**, before Discord loads plugins.
 - **Screens that are already open** can keep parts of the old look until you reload Discord.
+- **It does not sort new servers by itself.** That would change your account without you asking.
+- **It cannot promise that Discord accepts it.** The folder save is a normal one, but any modified client is against Discord's rules (see below).
 - **It uses Distra's theme system.** While Dewglass is on, it replaces your Distra theme. Turning it off brings your theme back.
 - **It does not follow light and dark mode by itself.** Choose Frost for a light look.
 - A Discord update can break single areas. The rest keeps working, and Status shows which one is affected.
@@ -76,6 +100,8 @@ The **Status** section in the settings lists every area, whether it was hooked, 
 
 - How it looks and how smoothly it scrolls, with blur on and off
 - Whether the launch screen appears at the right moment
+- The server dock: its exact place above the bar, swiping it, and the space it leaves below your lists
+- The organizer, with a real account and a long server list
 - The see-through chat header, the fade behind the chat input and the glow behind the lists, which are new in 2.1.0
 - The server list, if Discord has given you its test with a home drawer. That version paints its own flat color
 - Whether each patch reaches every screen that uses the component
@@ -85,7 +111,7 @@ The **Status** section in the settings lists every area, whether it was hooked, 
 
 This is an unofficial plugin. It is not made or approved by Discord, Distra or Apple. **Modified Discord clients are against Discord's Terms of Service**, so use it at your own risk.
 
-It makes no network requests, does not track you and does not read your login token. It reads your own user ID on the device, only to know which messages are yours. All of the code is readable in [`index.js`](index.js).
+The plugin itself makes no network requests. When you apply folders, Discord saves them the way it always does. It does not track you and does not read your login token. It reads your own user ID on the device, to know which messages and servers are yours. All of the code is readable in [`index.js`](index.js).
 
 ## Tests
 
@@ -93,6 +119,6 @@ It makes no network requests, does not track you and does not read your login to
 node tests/test.js
 ```
 
-They run the plugin in a simulated Discord and cover missing and broken modules, turning off, reset, safe mode, the launch screen, updates while Discord is open, reuse of glass while scrolling, the wallpaper behind chats and lists, the clock and battery, settings, and text contrast for every preset.
+They run the plugin in a simulated Discord and cover missing and broken modules, turning off, reset, safe mode, the launch screen, updates while Discord is open, reuse of glass while scrolling, the wallpaper behind chats and lists, the clock and battery, the server dock, the organizer, settings, and text contrast for every preset.
 
 [Changelog](CHANGELOG.md)

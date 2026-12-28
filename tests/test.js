@@ -24,10 +24,18 @@ const P = {
     channels: "modules/channel_list_v2/native/components/ChannelListPanelBackdrop.tsx",
     panel: "modules/main_tabs_v2/native/panels/MainTabsNavigatorPanel.tsx",
     status: "modules/status_bar/native/components/ThemedStatusBar.tsx",
-    profile: "modules/profile_customization/native/ProfileCustomizationUtils.tsx"
+    profile: "modules/profile_customization/native/ProfileCustomizationUtils.tsx",
+    main: "components_native/MainChannels.tsx",
+    width: "modules/channel_list_v2/native/useChannelListWidth.tsx",
+    barHeight: "modules/main_tabs_v2/native/you_bar/hooks/useYouBarTotalHeight.tsx",
+    icon: "modules/guild/native/GuildIcon.tsx",
+    open: "modules/guilds_bar/native/utils/transitionGuildsBarToGuildOrOpenSelectedChannel.tsx",
+    menu: "modules/guild_action_sheet/native/openGuildActionSheet.tsx",
+    folderMenu: "modules/guilds_bar/native/GuildsBarFolderSettingsModalActionCreators.tsx",
+    save: "actions/UserSettingsActionCreators.tsx"
 };
 /** Every patch Dewglass makes when nothing is missing. */
-const HOOKS = 17;
+const HOOKS = 20;
 const PRESETS = ["dew", "dusk", "moss", "ember", "ink", "frost"];
 
 // ---- A very small React ----
@@ -60,6 +68,7 @@ const React = {
         const cell = slot(() => ({ value: initial }));
         return [cell.value, a => { cell.value = reduce(cell.value, a); }];
     },
+    useRef(initial) { return slot(() => ({ current: initial })); },
     useEffect(effect) { slot(() => { current.root.effects.push(effect); return {}; }); }
 };
 /** Renders function and class components until only host elements are left. */
@@ -183,8 +192,18 @@ function makeDiscord(opt = {}) {
         [P.channels]: { default: p => h("View", { style: ["panel"], children: [h("ThemedGradient", { offsetX: 72, offsetY: 47 }), h("View", { pointerEvents: "none", style: { position: "absolute", backgroundColor: "PANEL_BG" } }), h("View", { style: { flex: 1 }, children: p.children })] }) },
         [P.panel]: { default: memo(() => h("Provider", { value: 1, children: [null, h("Gesture", { children: h("View", { style: [{ flex: 1 }, { backgroundColor: "LOWEST" }], collapsable: false, children: h("Coachmark", { children: "tabs" }) }) })] })) },
         [P.status]: { default: () => h("StatusBar", { barStyle: opt.discordTheme === "light" ? "dark-content" : "light-content" }) },
+        [P.width]: { default: () => 318 },
+        [P.main]: { default: memo(() => h("Profiler", { profile: 1, children: h(MainScreen, {}) })) },
         [P.profile]: { useUserProfileBannerBackgroundColor: p => p.displayProfile && p.displayProfile.primaryColor != null ? p.displayProfile.primaryColor : p.guess }
     };
+    // Discord's main screen: the server icons and the list next to them, or its test with a home drawer.
+    function LeftPanel(p) {
+        React.useState(0);
+        const side = h("View", { nativeID: "messages-parent-view", style: [{ left: 72, borderLeftWidth: 1, borderTopWidth: 1 }, p.panelStyles], children: h(() => "list " + files[P.width].default(), {}) });
+        return h("View", { style: [{ position: "absolute" }, { width: opt.wide ? 400 : undefined }], children: [h("GuildsBar", {}), side] });
+    }
+    function HomeDrawer() { React.useState(0); return h("DrawerContext", { children: [null, h("Gesture", { children: h(LeftPanel, { panelStyles: { transform: 1 } }) })] }); }
+    const MainScreen = memo(() => opt.homeDrawer ? h(HomeDrawer, {}) : h("View", { style: { flex: 1 }, children: h(LeftPanel, {}) }));
     function ChatHeader(p) {
         React.useState(0); // the real one uses hooks too
         return h(Fragment, { children: [h("TTIView", { name: "channel_header", style: ["header", { backgroundColor: "content" }], children: "title" }), p.frame] });
@@ -195,9 +214,42 @@ function makeDiscord(opt = {}) {
     return { files, RowManager, rows, switches: { TableSwitchRow: p => h("SwitchRow", p, p.label) }, me: { id: "1" } };
 }
 
+/** Discord's server list: stores, the one save function and the actions the dock calls. */
+function makeServers(list, folders) {
+    const log = [], guilds = {}, tree = { version: 1, root: { children: [] } };
+    list.forEach(g => { guilds[g.id] = g; });
+    const node = id => ({ type: "guild", id });
+    const servers = {
+        log, saves: [], mentions: {}, unread: new Set(), selected: null, guilds, tree, expanded: new Set(), reject: null, ignore: false,
+        set(next) { // the way SortedGuildStore rebuilds its tree from saved settings
+            tree.version++;
+            tree.root.children = next.map(f => f.folderId == null ? node(f.guildIds[0]) : { type: "folder", id: f.folderId, name: f.folderName, color: f.folderColor, expanded: servers.expanded.has(f.folderId), children: f.guildIds.map(node) });
+        },
+        now: () => tree.root.children.map(n => n.type === "folder" ? { name: n.name, ids: n.children.map(c => c.id) } : n.id)
+    };
+    servers.stores = {
+        SortedGuildStore: { getGuildsTree: () => tree }, GuildStore: { getGuild: id => guilds[id] }, SelectedGuildStore: { getGuildId: () => servers.selected },
+        GuildReadStateStore: { getMentionCount: id => servers.mentions[id] || 0, hasUnread: id => servers.unread.has(id) },
+        PrivateChannelReadStateStore: { getUnreadPrivateChannelIds: () => [] }
+    };
+    servers.props = {
+        useStateFromStores: { useStateFromStores: (stores, get) => { assert(stores.every(Boolean)); return get(); } },
+        toggleGuildFolderExpand: { toggleGuildFolderExpand: id => { log.push("toggle " + id); tree.root.children.forEach(n => { if (n.id === id) n.expanded = !n.expanded; }); } },
+        openCreateGuildModal: { openCreateGuildModal: () => log.push("add") }
+    };
+    servers.files = {
+        [P.barHeight]: { useYouBarTotalHeight: () => 90 }, [P.icon]: { default: { type: p => createElement("GuildIcon", p) } },
+        [P.open]: { default: id => log.push("open " + id) }, [P.menu]: { default: g => log.push("menu " + g.id) }, [P.folderMenu]: { showGuildsBarFolderModal: id => log.push("folder " + id) },
+        [P.save]: { saveGuildFolders(next) { servers.saves.push(JSON.parse(JSON.stringify(next))); if (servers.reject) return Promise.reject(servers.reject); if (!servers.ignore) servers.set(next); return Promise.resolve(); } }
+    };
+    servers.set(folders || list.map(g => ({ guildIds: [g.id] })));
+    return servers;
+}
+
 function boot(opt = {}) {
     const time = opt.time || clock();
     const discord = opt.discord || makeDiscord(opt);
+    if (opt.servers) Object.assign(discord.files, opt.servers.files);
     (opt.missing || []).forEach(p => delete discord.files[p]);
     const patcher = makePatcher();
     // Unless a test says otherwise, this version has already run once before.
@@ -228,14 +280,14 @@ function boot(opt = {}) {
         removeTheme(id) { if (state.selected === id) themes.selectTheme(null); delete state.installed[id]; }
     };
     const toasts = [], copied = [];
-    const G = { distra: opt.noDistra ? undefined : { version: "1.0", loader: { discord: { version: "354.6" } }, metro: { findByFilePath: p => { if (opt.finderFails) throw new Error("finder broke"); return discord.files[p]; } }, themes: opt.noThemes ? undefined : themes, reload() { G.reloaded = true; } } };
+    const G = { distra: opt.noDistra ? undefined : { version: "1.0", loader: { discord: { version: "354.6" } }, metro: { findByFilePath: p => { if (opt.finderFails) throw new Error("finder broke"); return discord.files[p]; } }, plugins: opt.plugins, themes: opt.noThemes ? undefined : themes, reload() { G.reloaded = true; } } };
     const vendetta = {
         plugin: { storage: store }, patcher: patcher.api, logger: { warn() { } }, ui: { toasts: { showToast: m => toasts.push(m) } },
         metro: {
             common: { React, ReactNative: RN, clipboard: { setString: t => copied.push(t) } },
             findByName: n => n === "RowManager" && !opt.noRows ? discord.RowManager : undefined,
-            findByStoreName: n => { lookups[n] = (lookups[n] || 0) + 1; return n === "UserStore" ? { getCurrentUser: () => discord.me } : n === "ThemeStore" ? { theme: opt.discordTheme || "darker" } : undefined; },
-            findByProps: (...p) => opt.noSettingsUi ? undefined : p.includes("TableSwitchRow") ? discord.switches : discord.rows
+            findByStoreName: n => { lookups[n] = (lookups[n] || 0) + 1; return n === "UserStore" ? { getCurrentUser: () => discord.me } : n === "ThemeStore" ? { theme: opt.discordTheme || "darker" } : opt.servers ? opt.servers.stores[n] : undefined; },
+            findByProps: (...p) => opt.noSettingsUi ? undefined : opt.servers && opt.servers.props[p[0]] ? opt.servers.props[p[0]] : p.includes("TableSwitchRow") ? discord.switches : discord.rows
         }
     };
     const FakeDate = class extends Date { }; FakeDate.now = time.now;
@@ -257,7 +309,7 @@ function boot(opt = {}) {
 }
 /** Every function a patch could touch, to prove that turning off brings the originals back. */
 const originals = d => [d.files[P.bar].default.type, d.files[P.shade].default.type, d.files[P.chat].default.type, d.files[P.header].Header.type, d.files[P.card].Card, d.files[P.group].TableRowGroup, d.files[P.sheet].BottomSheet, d.RowManager.prototype.generate,
-    d.files[P.screen].default.type, d.files[P.view].default.type, d.files[P.fade].ChatInputScrimGradient, d.files[P.channels].default, d.files[P.panel].default.type, d.files[P.status].default, d.files[P.profile].useUserProfileBannerBackgroundColor];
+    d.files[P.screen].default.type, d.files[P.view].default.type, d.files[P.fade].ChatInputScrimGradient, d.files[P.channels].default, d.files[P.panel].default.type, d.files[P.status].default, d.files[P.profile].useUserProfileBannerBackgroundColor, d.files[P.main].default.type, d.files[P.width].default];
 const row = (env, author = "1", more = {}) => new env.discord.RowManager().generate({ rowType: 1, message: { author: { id: author } }, ...more });
 const glassIn = tree => all(tree, n => n.type === "View" && flat(n.props.style).zIndex === -1);
 const bodyOf = tree => flat(all(glassIn(tree), n => n.key === "body")[0].props.style).backgroundColor;
@@ -829,5 +881,198 @@ test("copy status and reload", () => {
     env.press("Reload Discord"); assert.equal(env.store.booting, false); env.time.tick(600); assert(env.G.reloaded);
 });
 
-console.log("\n" + passed + " passed, " + failed + " failed");
-process.exit(failed ? 1 : 0);
+// ---- Server dock ----
+const LIST = [
+    { id: "11", name: "Minecraft Builders" }, { id: "12", name: "Valorant EU" }, { id: "13", name: "Python Help" }, { id: "14", name: "JavaScript Cafe" },
+    { id: "15", name: "Family" }, { id: "16", name: "Late Night Talk", description: "We play games together" }
+];
+const FOLDERS = [{ guildIds: ["11"] }, { folderId: 7, folderName: "Work", folderColor: 255, guildIds: ["13", "14"] }, { guildIds: ["12"] }, { guildIds: ["15"] }, { guildIds: ["16"] }];
+const home = env => mount(createElement(env.files[P.main].default, {}));
+const labelled = (tree, text) => all(tree, n => typeof n.type === "string" && String(n.props.accessibilityLabel || "").startsWith(text))[0];
+const railIn = tree => all(tree, n => n.type === "GuildsBar").length;
+const sideOf = tree => all(tree, n => n.props.nativeID === "messages-parent-view")[0];
+const dockState = env => env.status()["Server icons"];
+
+test("dock: the icons move into a glass row and the list gets the full width", () => {
+    const servers = makeServers(LIST, FOLDERS), env = boot({ servers }), tree = home(env).tree;
+    assert.equal(railIn(tree), 0);
+    assert.equal(flat(sideOf(tree).props.style).left, 0);
+    assert.equal(sideOf(tree).props.children, "list 390");
+    ["Direct messages", "Minecraft Builders", "Work, folder", "Valorant EU", "Family", "Add a server"].forEach(name => assert(labelled(tree, name), name));
+    assert.equal(glassIn(tree).length, 1, "one glass layer, however many servers there are");
+    assert.equal(dockState(env), "shown");
+    const dock = all(tree, n => flat(n.props.style).bottom === 102)[0];
+    assert(dock, "sits 12 above Discord's bar");
+});
+test("dock: switching it off and on takes effect at once, and off is Discord's own layout", () => {
+    const plain = mount(createElement(makeDiscord().files[P.main].default, {})).tree;
+    const env = boot({ servers: makeServers(LIST) }), page = home(env);
+    env.press("Server dock", false);
+    assert.equal(railIn(page.render()), 1);
+    assert.equal(sideOf(page.tree).props.children, "list 318");
+    assert.deepEqual(sideOf(page.tree).props.style, sideOf(plain).props.style);
+    env.press("Server dock", true);
+    assert.equal(railIn(page.render()), 0);
+    env.plugin.onUnload();
+    assert.equal(railIn(page.render()), 1, "turning Dewglass off brings the list back without a reload");
+    assert.equal(sideOf(page.tree).props.children, "list 318");
+});
+test("dock: taps use Discord's own actions", () => {
+    const servers = makeServers(LIST, FOLDERS), page = home(boot({ servers }));
+    labelled(page.tree, "Minecraft").props.onPress(); labelled(page.tree, "Minecraft").props.onLongPress(); labelled(page.tree, "Direct").props.onPress(); labelled(page.tree, "Add").props.onPress();
+    labelled(page.tree, "Work").props.onLongPress(); assert(!labelled(page.tree, "Python"));
+    labelled(page.tree, "Work").props.onPress(); page.render();
+    labelled(page.tree, "Python").props.onPress();
+    assert.deepEqual(servers.log, ["open 11", "menu 11", "open @me", "add", "folder 7", "toggle 7", "open 13"]);
+    assert.equal(servers.saves.length, 0, "looking around never saves anything");
+});
+test("dock: unread, mentions and the open server are shown and read aloud", () => {
+    const servers = makeServers(LIST, FOLDERS); servers.mentions["13"] = 120; servers.mentions["14"] = 3; servers.unread.add("15"); servers.selected = "12";
+    const tree = home(boot({ servers })).tree;
+    assert.equal(labelled(tree, "Work").props.accessibilityLabel, "Work, folder, 123 mentions");
+    assert(texts(labelled(tree, "Work")).includes("99+"));
+    assert.equal(labelled(tree, "Family").props.accessibilityLabel, "Family, unread");
+    assert.deepEqual(all(tree, n => n.props.accessibilityState && n.props.accessibilityState.selected).map(n => n.props.accessibilityLabel), ["Valorant EU"]);
+});
+test("dock: the end of a list can be scrolled above it, and only while it is shown", () => {
+    const servers = makeServers(LIST), env = boot({ servers });
+    const list = () => all(mount(createElement(env.files[P.channels].default, { children: createElement("List", { insetEnd: 100, scrollIndicatorInsetBottom: 90 }) })).tree, n => n.type === "List")[0].props;
+    assert.equal(list().insetEnd, 100);
+    home(env);
+    assert.deepEqual([list().insetEnd, list().scrollIndicatorInsetBottom], [184, 174]);
+    env.press("Server dock", false);
+    assert.equal(list().insetEnd, 100);
+});
+test("dock: whatever is missing, Discord's own list stays", () => {
+    [P.barHeight, P.icon, P.open, P.channels].forEach(file => {
+        const env = boot({ servers: makeServers(LIST), missing: [file] }), tree = home(env).tree;
+        assert.equal(railIn(tree), 1, file); assert.equal(sideOf(tree).props.children, "list 318"); assert.notEqual(dockState(env), "shown");
+    });
+    ["SortedGuildStore", "GuildStore", "GuildReadStateStore", "SelectedGuildStore"].forEach(name => {
+        const servers = makeServers(LIST); delete servers.stores[name];
+        assert.equal(railIn(home(boot({ servers })).tree), 1, name);
+    });
+    [P.menu, P.folderMenu].forEach(file => assert.equal(railIn(home(boot({ servers: makeServers(LIST, FOLDERS), missing: [file] })).tree), 0, file));
+});
+test("dock: a crash inside it brings Discord's own list back", () => {
+    const servers = makeServers(LIST); servers.files[P.icon].default.type = () => { throw new Error("icon broke"); };
+    const env = boot({ servers }), page = home(env);
+    assert.equal(railIn(page.tree), 1); assert.equal(railIn(page.render()), 1);
+    assert.equal(dockState(env), "failed, using Discord's own server list");
+    assert.equal(sideOf(page.tree).props.children, "list 318");
+});
+test("dock: steps aside for the Server Drawer plugin and on wide screens, and works with the home drawer", () => {
+    const drawer = on => ({ builtins: { x: { enabled: on, manifest: { name: "Server Drawer" } } } });
+    assert.equal(railIn(home(boot({ servers: makeServers(LIST), plugins: drawer(true) })).tree), 1);
+    assert.equal(railIn(home(boot({ servers: makeServers(LIST), plugins: drawer(false) })).tree), 0);
+    assert.equal(railIn(home(boot({ servers: makeServers(LIST), wide: true })).tree), 1);
+    const tree = home(boot({ servers: makeServers(LIST), homeDrawer: true })).tree;
+    assert.equal(railIn(tree), 0); assert(labelled(tree, "Family")); assert.equal(flat(sideOf(tree).props.style).left, 0);
+});
+
+// ---- Server organizer ----
+function organizer(env) {
+    const page = env.settings();
+    page.find = name => all(page.tree, n => typeof n.type === "string" && (n.props.label === name || n.props.accessibilityLabel === name))[0];
+    page.tap = name => { const node = page.find(name); assert(node && node.props.onPress, "cannot tap " + name); node.props.onPress(); page.render(); return page; };
+    page.has = text => JSON.stringify([texts(page.tree), all(page.tree, n => n.type === "Row").map(n => [n.props.label, n.props.subLabel])]).includes(text);
+    return page.tap("Organize servers into folders");
+}
+const settle = () => new Promise(done => setImmediate(done));
+const ids = saved => saved.flatMap(f => f.guildIds).sort().join();
+const EVERY = LIST.map(g => g.id).join();
+const later = [];
+const slow = (name, fn) => later.push([name, fn]);
+
+test("organizer: opening, choosing and suggesting never saves", () => {
+    const servers = makeServers(LIST, FOLDERS), page = organizer(boot({ servers }));
+    page.tap("Suggest folders").tap("Review changes");
+    assert(page.has("New folder: Gaming") && page.has("Minecraft Builders, Valorant EU, Late Night Talk"));
+    page.tap("Back, change nothing yet").tap("Start over").tap("Back to Dewglass settings");
+    assert(page.find("Organize servers into folders"));
+    assert.equal(servers.saves.length, 0);
+    assert.deepEqual(servers.now(), makeServers(LIST, FOLDERS).now());
+});
+test("organizer: a suggestion leaves existing folders and unclear servers alone", () => {
+    const page = organizer(boot({ servers: makeServers(LIST, FOLDERS) })); page.tap("Suggest folders");
+    assert(page.find("Work") && page.find("Gaming") && page.find("Family"));
+    const none = organizer(boot({ servers: makeServers([{ id: "1", name: "Zzz" }, { id: "2", name: "Start Party" }]) })); none.tap("Suggest folders");
+    assert(none.has("No groups found")); assert(!none.find("Review changes"));
+});
+slow("organizer: several servers go into one folder with one save, and undo puts it back", async () => {
+    const servers = makeServers(LIST, FOLDERS), env = boot({ servers }), page = organizer(env);
+    page.tap("Work").tap("Valorant EU").tap("Family").tap("Python Help").tap("New folder");
+    all(page.tree, n => n.type === "TextInput")[0].props.onChangeText("Friends"); page.render();
+    page.tap("Green").tap("Review changes");
+    assert(page.has("New folder: Friends") && page.has("Taken out: Python Help")); assert.equal(servers.saves.length, 0);
+    const apply = page.find("Apply to my Discord account").props.onPress; apply(); page.render();
+    if (page.find("Applying...").props.onPress) assert.fail("a second tap must do nothing");
+    await settle(); page.render();
+    assert.equal(servers.saves.length, 1); assert.equal(ids(servers.saves[0]), EVERY);
+    const made = servers.saves[0].find(f => f.folderName === "Friends");
+    assert.deepEqual([made.guildIds, made.folderColor], [["12", "15", "13"], 0x2fa87a]);
+    assert.deepEqual(servers.now().find(f => f.name === "Work").ids, ["14"]);
+    assert(page.has("Applied."));
+    env.time.tick(11000);
+    page.tap("Undo the last folder change"); assert(page.has("Folder removed: Friends")); assert.equal(servers.saves.length, 1);
+    page.tap("Apply to my Discord account"); await settle();
+    assert.deepEqual(servers.now(), makeServers(LIST, FOLDERS).now());
+});
+slow("organizer: two saves right after each other are refused", async () => {
+    const servers = makeServers(LIST, FOLDERS), page = organizer(boot({ servers }));
+    page.tap("Family").tap("To Work").tap("Review changes").tap("Apply to my Discord account"); await settle(); page.render();
+    page.tap("Valorant EU").tap("To Work").tap("Review changes").tap("Apply to my Discord account"); await settle(); page.render();
+    assert.equal(servers.saves.length, 1); assert(page.has("Wait a few seconds"));
+});
+slow("organizer: a list that changed meanwhile is not overwritten", async () => {
+    const servers = makeServers(LIST, FOLDERS), page = organizer(boot({ servers }));
+    page.tap("Family").tap("To Work").tap("Review changes");
+    servers.guilds["99"] = { id: "99", name: "Just joined" }; servers.set([{ guildIds: ["99"] }].concat(FOLDERS.filter(f => f.guildIds[0] !== "12")));
+    page.tap("Apply to my Discord account"); await settle(); page.render();
+    assert.equal(servers.saves.length, 0); assert(page.has("nothing was saved")); assert(page.find("Just joined")); assert(!page.find("Valorant EU"));
+    page.tap("Review changes").tap("Apply to my Discord account"); await settle();
+    assert.equal(ids(servers.saves[0]), "11,13,14,15,16,99");
+});
+slow("organizer: a failed or missing save says so, and leaves no false undo", async () => {
+    const servers = makeServers(LIST, FOLDERS), env = boot({ servers }), page = organizer(env); servers.reject = new Error("offline");
+    page.tap("Family").tap("To Work").tap("Review changes").tap("Apply to my Discord account"); await settle(); page.render();
+    assert(page.has("offline") && !page.has("Applied.")); assert.equal(env.store.folderUndo, null);
+    const gone = organizer(boot({ servers: makeServers(LIST, FOLDERS), missing: [P.save] }));
+    gone.tap("Family").tap("To Work").tap("Review changes").tap("Apply to my Discord account"); await settle(); gone.render();
+    assert(gone.has("Nothing was changed"));
+    const half = makeServers(LIST, FOLDERS), other = organizer(boot({ servers: half })); half.ignore = true;
+    other.tap("Family").tap("To Work").tap("Review changes").tap("Apply to my Discord account"); await settle(); other.render();
+    assert(other.has("did not take over everything"));
+});
+slow("organizer: 300 random edits never lose or double a server", async () => {
+    let seed = 7; const pick = list => list[(seed = seed * 48271 % 2147483647) % list.length];
+    for (let round = 0; round < 60; round++) {
+        const servers = makeServers(LIST, FOLDERS), page = organizer(boot({ servers }));
+        for (let i = 0; i < 5; i++) {
+            LIST.filter(() => pick([0, 1])).forEach(g => { if (page.find(g.name) && page.find(g.name).props.accessibilityRole === "checkbox") page.tap(g.name); });
+            const actions = all(page.tree, n => n.type === "Touchable" && /^(New folder|To |Out of folder|Clear selection|Suggest)/.test(n.props.accessibilityLabel || "") && n.props.style.minHeight === 48 && n.props.accessibilityState && "disabled" in n.props.accessibilityState);
+            if (actions.length) { pick(actions).props.onPress(); page.render(); }
+        }
+        if (page.find("Clear selection")) page.tap("Clear selection");
+        if (!page.find("Review changes")) continue;
+        page.tap("Review changes").tap("Apply to my Discord account"); await settle();
+        assert.equal(servers.saves.length, 1); assert.equal(ids(servers.saves[0]), EVERY);
+        assert(servers.saves[0].every(f => f.guildIds.length > 0));
+    }
+});
+test("organizer: without Discord's server list it says so and changes nothing", () => {
+    const page = organizer(boot());
+    assert(page.has("The organizer could not open"));
+});
+test("a damaged undo record is ignored", () => {
+    const page = organizer(boot({ servers: makeServers(LIST), store: { version: manifest.version, folderUndo: "x" } }));
+    assert(!page.find("Undo the last folder change"));
+});
+
+(async () => {
+    for (const [name, fn] of later) {
+        try { await fn(); passed++; console.log("ok   " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n     " + (e && e.stack || e).split("\n").slice(0, 4).join("\n     ")); }
+    }
+    console.log("\n" + passed + " passed, " + failed + " failed");
+    process.exit(failed ? 1 : 0);
+})();

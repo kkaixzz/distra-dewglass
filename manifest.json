@@ -1,12 +1,12 @@
 {
     "name": "Dewglass",
-    "description": "A clean glass look for Discord: floating glass bars, calm wallpapers, new colors and its own launch screen. Only changes your device.",
+    "description": "A clean glass look for Discord: floating glass bars, calm wallpapers, a server dock, a folder organizer, new colors and its own launch screen.",
     "authors": [
         {
             "name": "kkaixzz"
         }
     ],
-    "version": "2.1.0",
+    "version": "2.2.0",
     "main": "index.js",
-    "hash": "a05d5019b514b2af7e340f40735b97d6c4cc9bd0639d8e7de2b4eac54c8076e8"
+    "hash": "c320cb21e19a76c93ce03993486dcca4a30c48978aab508d563bc3605e53df95"
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.0
+
+Your servers in a better place, and folders without the dragging. Your settings are kept.
+
+- **Server dock:** servers, folders and direct messages sit in a glass row above the bar at the bottom, and lists get the full width. It has its own switch. Discord's own list stays when anything the dock needs is missing, and comes back if the dock crashes
+- **Organize servers into folders:** select several servers at once, or start from a suggestion. You edit and review everything first, one tap applies it as one normal Discord save, and you can undo it
+- Folders are the first thing Dewglass can change on your Discord account. It only does so when you tap Apply
+- The channel list and the glass bar are as see-through as before
+
+Tested in a simulated Discord only. 2.2.0 is not confirmed on a real iPhone yet.
+
 ## 2.1.0
 
 Fixes for what screenshots of 2.0.0 on an iPhone showed. Your settings are kept.

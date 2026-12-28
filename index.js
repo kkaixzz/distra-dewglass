@@ -4,12 +4,15 @@
     // Dewglass for Distra. Vendetta plugin format: Distra evaluates this file as one expression with
     // `vendetta` in scope, so the file has to start with "(".
     //
-    // Three layers, each of which can fail without the others:
+    // Four layers, each of which can fail without the others:
     //   1. Colors and chat wallpaper, through Distra's own theme engine (distra.themes).
     //   2. Glass shapes and backgrounds, by patching a few Discord components found by their source file path.
     //   3. A short launch screen, through React Native's AppRegistry wrapper.
+    //   4. The server dock: your server icons in a glass row above the bar at the bottom.
+    // The server organizer on the settings page is separate. It works on a copy of your server list.
     // The paths and props were read from Discord 354.6 (the version Distra is built for).
-    // Nothing here talks to the network or to your Discord account.
+    // Nothing here talks to the network. One thing reaches your Discord account, and only after you tap Apply:
+    // the organizer hands the new folders to the function Discord itself calls after you drag a server.
     //
     // Design rules, so every part looks like the same material:
     //   - Every surface comes from one ramp of one hue per preset. Nothing is mixed with grey, black or white.
@@ -17,7 +20,7 @@
     //   - One hairline edge and one soft sheen per surface. No shadows under see-through layers.
     //   - Corners come from RADIUS and nowhere else.
 
-    var VERSION = "2.1.0";
+    var VERSION = "2.2.0";
     var THEME_ID = "dewglass";
     /** The id Distra gives a theme that a plugin applies. */
     var OUR_THEME = "plugin:" + THEME_ID;
@@ -44,6 +47,7 @@
         ["colors", "Colors", "Text, backgrounds and accent across the app"],
         ["wallpaper", "Chat wallpaper", "One soft gradient from the top of a chat to the bottom"],
         ["lists", "Server and channel lists", "The same soft glow behind your lists"],
+        ["dock", "Server dock", "Server icons in a glass row above the bar, not down the left side"],
         ["tabBar", "Floating bar", "The bar at the bottom of the main screen"],
         ["chatInput", "Chat input", "The box you type in"],
         ["headers", "Headers", "The bar at the top of screens"],
@@ -83,7 +87,20 @@
         channelList: "modules/channel_list_v2/native/components/ChannelListPanelBackdrop.tsx",
         mainPanel: "modules/main_tabs_v2/native/panels/MainTabsNavigatorPanel.tsx",
         statusBar: "modules/status_bar/native/components/ThemedStatusBar.tsx",
-        profileColor: "modules/profile_customization/native/ProfileCustomizationUtils.tsx"
+        profileColor: "modules/profile_customization/native/ProfileCustomizationUtils.tsx",
+        mainChannels: "components_native/MainChannels.tsx",
+        listWidth: "modules/channel_list_v2/native/useChannelListWidth.tsx",
+        barHeight: "modules/main_tabs_v2/native/you_bar/hooks/useYouBarTotalHeight.tsx",
+        barMargins: "modules/main_tabs_v2/native/you_bar/hooks/useYouBarMargins.tsx",
+        questHeight: "modules/quests/native/QuestHooks.native.tsx",
+        guildIcon: "modules/guild/native/GuildIcon.tsx",
+        openServer: "modules/guilds_bar/native/utils/transitionGuildsBarToGuildOrOpenSelectedChannel.tsx",
+        serverMenu: "modules/guild_action_sheet/native/openGuildActionSheet.tsx",
+        folderMenu: "modules/guilds_bar/native/GuildsBarFolderSettingsModalActionCreators.tsx",
+        chatIcon: "design/components/Icon/native/redesign/generated/ChatIcon.tsx",
+        plusIcon: "design/components/Icon/native/redesign/generated/CirclePlusIcon.tsx",
+        folderIcon: "design/components/Icon/native/redesign/generated/FolderIcon.tsx",
+        saveFolders: "actions/UserSettingsActionCreators.tsx"
     };
 
     var running = false;
@@ -481,7 +498,7 @@
             return;
         }
         try {
-            var wanted = AREAS.some(function (area) { return area[0] !== "messages" && area[0] !== "lists" && on(area[0]); });
+            var wanted = AREAS.some(function (area) { return area[0] !== "messages" && area[0] !== "lists" && area[0] !== "dock" && on(area[0]); });
             if (!wanted) {
                 restoreTheme();
                 themeState = "not needed";
@@ -533,6 +550,7 @@
     function settingsChanged() {
         if (!running) return;
         look = buildLook();
+        dockChanged();
         if (themeTimer !== null) clearTimeout(themeTimer);
         // A moment later, so quick taps apply once.
         themeTimer = setTimeout(function () {
@@ -971,6 +989,31 @@
             return next === element ? undefined : next;
         });
 
+        hook("dock", "Server dock", "after", fromFile(FILES.mainChannels, "default"), function (args, element) {
+            var inner = element && element.props && element.props.children;
+            if (!inner || !renderOf(inner.type)) return undefined;
+            return ReactLib().cloneElement(element, { children: h(screenGate(inner.type), inner.props) });
+        });
+
+        hook("dock", "List width", "after", fromFile(FILES.listWidth, "default"), function (args, width) {
+            return dockShown() && typeof width === "number" ? width + RAIL : undefined;
+        });
+
+        hook("dock", "Room below the lists", "after", fromFile(FILES.channelList, "default"), function (args, element) {
+            var parts = element && element.props && element.props.children, clone = ReactLib().cloneElement;
+            if (!dockShown() || !Array.isArray(parts) || parts.length !== 3 || !parts[0]) return undefined;
+            // The list goes on below the glass. Only its end moves up, so the last row can be reached.
+            var room = DOCK_HEIGHT + DOCK_GAP;
+            var list = replaceFirst(parts[2], function (props) { return typeof props.insetEnd === "number"; }, function (found) {
+                var end = found.props.scrollIndicatorInsetBottom;
+                return clone(found, { insetEnd: found.props.insetEnd + room, scrollIndicatorInsetBottom: typeof end === "number" ? end + room : end });
+            }, 0);
+            return clone(element, {
+                style: [].concat(element.props.style, { borderTopLeftRadius: RADIUS.card, borderTopRightRadius: RADIUS.card }),
+                children: [clone(parts[0], { offsetX: 0 }), parts[1], list]
+            });
+        });
+
         hook("lists", "Channel list", "after", fromFile(FILES.channelList, "default"), function (args, element) {
             var parts = element && element.props && element.props.children;
             if (!Array.isArray(parts) || parts.length !== 3 || !parts[0] || !parts[1] || !parts[1].props || !parts[1].props.style) return undefined;
@@ -1037,6 +1080,642 @@
         made = {};
         styleCache = new WeakMap();
         userStore = null;
+    }
+
+    // ------------------------------------------------------------------
+    // Layer 4: server dock
+    //
+    // Discord's main screen is two views side by side: the server icons, and the list next to them. The dock
+    // leaves out the first, lets the second fill the screen and draws the icons in a row at the bottom.
+    // Discord's own layout is kept as the fallback for everything that can go wrong.
+
+    var ME = "@me";
+    /** Width of Discord's column of server icons. */
+    var RAIL = 72;
+    var TILE = 48, DOCK_PAD = 12, DOCK_HEIGHT = TILE + 2 * DOCK_PAD, DOCK_GAP = 12;
+    var UNREAD_RED = "#d22d39", VOICE_GREEN = "#3fbf72";
+    var dock = { parts: null, missing: "", failed: false, shown: false, state: "Not used", listeners: [] };
+
+    function dockChanged() {
+        dock.listeners.slice().forEach(function (redraw) { attempt("Server dock", redraw); });
+    }
+
+    /** Redraws the component that calls it when the dock is switched on or off, or gets other colors. */
+    function useDockUpdates() {
+        var redraw = ReactLib().useReducer(function (n) { return n + 1; }, 0)[1];
+        ReactLib().useEffect(function () {
+            dock.listeners.push(redraw);
+            return function () { dock.listeners = dock.listeners.filter(function (item) { return item !== redraw; }); };
+        }, []);
+    }
+
+    /** What the dock is built from. Looked up when the main screen is first drawn: Discord has loaded it all by then. */
+    function dockParts() {
+        if (dock.parts || dock.missing) return dock.parts;
+        function file(path, name) {
+            var found = attempt("Server dock", function () { return byPath(path); });
+            return found ? found[name] : undefined;
+        }
+        function find(name) { return attempt("Server dock", function () { return metro.findByStoreName(name); }); }
+        function props() {
+            var names = arguments;
+            return attempt("Server dock", function () { return metro.findByProps.apply(metro, names); });
+        }
+        var flux = props("useStateFromStores"), folders = props("toggleGuildFolderExpand"), gestures = props("GestureDetector", "Gesture");
+        var parts = {
+            use: flux && flux.useStateFromStores,
+            sorted: find("SortedGuildStore"), guilds: find("GuildStore"), read: find("GuildReadStateStore"), selected: find("SelectedGuildStore"),
+            Icon: file(FILES.guildIcon, "default"),
+            open: file(FILES.openServer, "default"),
+            toggle: folders && folders.toggleGuildFolderExpand,
+            height: file(FILES.barHeight, "useYouBarTotalHeight")
+        };
+        for (var name in parts) {
+            if (parts[name]) continue;
+            dock.missing = name;
+            dock.state = "not available, " + name + " is missing";
+            return null;
+        }
+        // The dock also works without these.
+        parts.folders = folders;
+        parts.margin = file(FILES.barMargins, "useYouBarHorizontalMargin");
+        parts.quest = file(FILES.questHeight, "useMobileQuestDockHeight");
+        parts.media = find("GuildMediaStateStore");
+        parts.dms = find("PrivateChannelReadStateStore");
+        parts.menu = file(FILES.serverMenu, "default");
+        parts.folderMenu = file(FILES.folderMenu, "showGuildsBarFolderModal");
+        parts.add = props("openCreateGuildModal");
+        parts.ChatIcon = file(FILES.chatIcon, "ChatIcon");
+        parts.PlusIcon = file(FILES.plusIcon, "CirclePlusIcon");
+        parts.FolderIcon = file(FILES.folderIcon, "FolderIcon");
+        // The same gesture Discord puts on its own sideways lists here, so a swipe scrolls them and does not open the chat.
+        parts.Detector = gestures && gestures.GestureDetector;
+        parts.gesture = parts.Detector ? attempt("Dock gesture", function () { return gestures.Gesture.Native().disallowInterruption(true); }) : null;
+        return (dock.parts = parts);
+    }
+
+    /** Distra's own Server Drawer plugin moves the server icons too. Two of them would fight over the same space. */
+    function otherDrawer() {
+        return !!attempt("Server Drawer", function () {
+            var api = globalThis.distra.plugins || {};
+            return [api.builtins, api.plugins].some(function (list) {
+                return Object.keys(list || {}).some(function (id) {
+                    var record = list[id];
+                    return record && record.enabled && /^server\s*drawer$/i.test(String(record.manifest && record.manifest.name).trim());
+                });
+            });
+        });
+    }
+
+    function dockWanted() {
+        if (!on("dock")) return false;
+        if (dock.failed) return false;
+        // Without this the last rows of a list would stay behind the dock.
+        if (!hooks["Room below the lists"] || hooks["Room below the lists"].state !== "hooked") {
+            dock.state = "off, Discord's lists were not found";
+            return false;
+        }
+        if (otherDrawer()) {
+            dock.state = "off, the Server Drawer plugin is on";
+            return false;
+        }
+        return !!dockParts();
+    }
+    function dockShown() { return dock.shown && !dock.failed && on("dock"); }
+
+    /** The render function of a function component or a memo around one. */
+    function renderOf(type) {
+        var render = typeof type === "function" ? type : type && typeof type.type === "function" ? type.type : null;
+        return render && !(render.prototype && render.prototype.isReactComponent) ? render : null;
+    }
+    /** component -> its wrapped version. Kept, so React sees one component and keeps what is on screen. */
+    var wrappers = new WeakMap();
+    function wrapped(type, make) {
+        var known = wrappers.get(type);
+        if (!known) wrappers.set(type, known = make(renderOf(type)));
+        return known;
+    }
+
+    /** Around the component that chooses between Discord's normal main screen and its test with a home drawer. */
+    function screenGate(Inner) {
+        return wrapped(Inner, function (render) {
+            return function DewglassScreen(props) {
+                var element = render(props);
+                return attempt("Server dock", function () {
+                    var child = element.props.children;
+                    if (child && renderOf(child.type)) return ReactLib().cloneElement(element, { children: h(panelGate(child.type), child.props) });
+                    return child == null && renderOf(element.type) ? h(drawerGate(element.type), element.props) : element;
+                }) || element;
+            };
+        });
+    }
+
+    /** The home drawer slides the list aside to show server names. With the dock there is nothing below it, so it is left out. */
+    function drawerGate(Drawer) {
+        return wrapped(Drawer, function (render) {
+            return function DewglassDrawer(props) {
+                var tree = render(props), panel = null;
+                useDockUpdates();
+                if (!dockWanted()) return tree;
+                replaceFirst(tree, function (props) { return "panelStyles" in props; }, function (found) { return (panel = found); }, 0);
+                return panel && renderOf(panel.type) ? h(Native().View, { style: { flex: 1 } }, h(panelGate(panel.type), {})) : tree;
+            };
+        });
+    }
+
+    // One clean sheet across the screen: no line on the left, the same corner on both sides.
+    var DOCKED = { left: 0, borderLeftWidth: 0, borderTopWidth: 0, borderTopLeftRadius: RADIUS.card, borderTopRightRadius: RADIUS.card };
+
+    /** Around Discord's main screen: [server icons, list]. */
+    function panelGate(Panel) {
+        return wrapped(Panel, function (render) {
+            return function DewglassPanel(props) {
+                var tree = render(props);
+                useDockUpdates();
+                dock.shown = false;
+                if (!dockWanted()) return tree;
+                return attempt("Server dock", function () {
+                    var parts = tree.props.children, list = Array.isArray(parts) && parts.length === 2 ? parts[1] : null;
+                    if (!list || !list.props || list.props.nativeID !== "messages-parent-view") {
+                        dock.state = "off, Discord's main screen has changed";
+                        return tree;
+                    }
+                    // With the chat beside the list (iPad) there is room for Discord's own column.
+                    if ([].concat(tree.props.style).some(function (style) { return style && style.width != null; })) {
+                        dock.state = "off, not made for wide screens";
+                        return tree;
+                    }
+                    var clone = ReactLib().cloneElement;
+                    dock.shown = true;
+                    dock.state = "shown";
+                    return h(Boundary, {
+                        key: "dewglass-dock", fallback: tree,
+                        onFail: function (error) {
+                            dock.failed = true;
+                            dock.shown = false;
+                            dock.state = "failed, using Discord's own server list";
+                            note("Server dock", error);
+                            dockChanged();
+                        }
+                    }, clone(tree, { children: [clone(list, { key: "list", style: [].concat(list.props.style, DOCKED) }), h(Dock, { key: "dock" })] }));
+                }) || tree;
+            };
+        });
+    }
+
+    function label(text) { return { accessible: true, accessibilityRole: "button", accessibilityLabel: text }; }
+
+    /** One square in the dock. `mark` is { count, unread, voice }. */
+    function tile(key, title, options, picture) {
+        var RN = Native(), mark = options.mark || {}, parts = [picture];
+        if (options.selected) parts.push(h(RN.View, { key: "ring", pointerEvents: "none", style: { position: "absolute", top: -4, left: -4, right: -4, bottom: -4, borderRadius: 20, borderWidth: 2, borderColor: look.accent } }));
+        if (mark.voice) parts.push(h(RN.View, { key: "voice", style: { position: "absolute", top: -3, right: -3, width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: look.body, backgroundColor: VOICE_GREEN } }));
+        if (mark.count > 0) {
+            parts.push(h(RN.View, { key: "count", style: { position: "absolute", right: -5, bottom: -5, minWidth: 22, height: 22, paddingHorizontal: 5, borderRadius: 11, borderWidth: 2, borderColor: look.body, backgroundColor: UNREAD_RED, alignItems: "center", justifyContent: "center" } },
+                h(RN.Text, { allowFontScaling: false, style: { color: "#ffffff", fontSize: 11, lineHeight: 14, fontWeight: "700" } }, mark.count > 99 ? "99+" : String(mark.count))));
+        } else if (mark.unread) parts.push(h(RN.View, { key: "unread", style: { position: "absolute", left: TILE / 2 - 3, bottom: -9, width: 6, height: 6, borderRadius: 3, backgroundColor: look.text } }));
+        var words = title + (mark.count > 0 ? ", " + mark.count + " mentions" : mark.unread ? ", unread" : "") + (mark.voice ? ", voice active" : "");
+        return h(RN.TouchableOpacity, Object.assign(label(words), {
+            key: key, activeOpacity: 0.7, onPress: options.onPress, onLongPress: options.onLongPress, delayLongPress: 350, onLayout: options.onLayout,
+            accessibilityState: { selected: !!options.selected, expanded: options.expanded }, style: { width: options.width || TILE, height: TILE }
+        }), parts);
+    }
+
+    function square(key, color, content) {
+        return h(Native().View, { key: key, style: { width: TILE, height: TILE, borderRadius: 16, alignItems: "center", justifyContent: "center", overflow: "hidden", backgroundColor: color } }, content);
+    }
+    function glyph(Icon, fallback, color) {
+        return Icon ? h(Icon, { size: "md", color: color }) : h(Native().Text, { allowFontScaling: false, style: { color: color, fontSize: 15, fontWeight: "700" } }, fallback);
+    }
+    function tap(action) { return function () { attempt("Server dock", action); }; }
+
+    /** Unread state of some servers together, as text, so nothing is drawn again while it stays the same. */
+    function useMark(parts, ids) {
+        var text = parts.use([parts.read].concat(parts.media || []), function () {
+            var count = 0, unread = false, voice = false;
+            ids.forEach(function (id) {
+                count += parts.read.getMentionCount(id) || 0;
+                unread = unread || !!parts.read.hasUnread(id);
+                var media = parts.media && parts.media.getGuildMediaState(id);
+                voice = voice || !!media && (media.audio || media.video || media.screenshare || media.liveStage);
+            });
+            return [count, unread ? 1 : 0, voice ? 1 : 0].join();
+        }, [ids.join()]).split(",");
+        return { count: Number(text[0]), unread: text[1] === "1", voice: text[2] === "1" };
+    }
+
+    function ServerTile(props) {
+        var parts = dockParts(), id = props.id;
+        var guild = parts.use([parts.guilds], function () { return parts.guilds.getGuild(id); }, [id]);
+        var mark = useMark(parts, [id]);
+        if (!guild) return null;
+        return tile("tile", guild.name, {
+            mark: mark, selected: props.selected, onLayout: props.onLayout,
+            onPress: tap(function () { parts.open(id); }),
+            onLongPress: parts.menu ? tap(function () { parts.menu(guild); }) : undefined
+        }, h(parts.Icon, { key: "icon", guild: guild, size: "LARGE", selected: props.selected }));
+    }
+
+    function folderColor(color) { return color == null ? look.button : "#" + ("00000" + (Number(color) & 0xffffff).toString(16)).slice(-6); }
+
+    function FolderTile(props) {
+        var RN = Native(), parts = dockParts(), node = props.node, color = folderColor(node.color);
+        var ids = node.children.map(function (child) { return String(child.id); });
+        var mark = useMark(parts, ids), inside = ids.indexOf(props.selected) !== -1, title = node.name || "Folder";
+        var options = {
+            expanded: !!node.expanded, selected: inside && !node.expanded, mark: node.expanded ? null : mark,
+            onPress: tap(function () { parts.toggle.call(parts.folders, node.id); }),
+            onLongPress: parts.folderMenu ? tap(function () { parts.folderMenu(node.id); }) : undefined
+        };
+        if (!node.expanded) {
+            return h(RN.View, { onLayout: props.onLayout }, tile("folder", title + ", folder", options, square("grid", alpha(color, 0.38),
+                h(RN.View, { style: { width: 42, flexDirection: "row", flexWrap: "wrap", gap: 2 } }, ids.slice(0, 4).map(function (id) {
+                    var guild = parts.guilds.getGuild(id);
+                    return guild ? h(parts.Icon, { key: id, guild: guild, size: "XSMALL_20", nested: true, selected: false }) : h(RN.View, { key: id, style: { width: 20, height: 20 } });
+                })))));
+        }
+        return h(RN.View, { onLayout: props.onLayout, style: { flexDirection: "row", gap: 10, borderRadius: 16, backgroundColor: alpha(color, 0.2) } },
+            tile("folder", title + ", folder", options, square("open", alpha(color, 0.38), glyph(parts.FolderIcon, title.slice(0, 2), look.text))),
+            ids.map(function (id) { return h(ServerTile, { key: id, id: id, selected: id === props.selected }); }));
+    }
+
+    function Dock() {
+        var React = ReactLib(), RN = Native(), parts = dockParts();
+        // Sits right above the bar, and above the quest card Discord sometimes puts on top of it.
+        var bottom = parts.height() + (parts.quest ? parts.quest() || 0 : 0) + DOCK_GAP;
+        var margin = parts.margin ? parts.margin() : 16;
+        useDockUpdates();
+        parts.use([parts.sorted], function () { return parts.sorted.getGuildsTree().version; }, []);
+        var selected = parts.use([parts.selected], function () { return parts.selected.getGuildId() || ME; }, []);
+        var unreadDms = parts.use(parts.dms ? [parts.dms] : [], function () { return !!parts.dms && parts.dms.getUnreadPrivateChannelIds().length > 0; }, []);
+        var scroller = React.useRef(null), places = React.useRef({}), moved = React.useRef(false);
+        var nodes = parts.sorted.getGuildsTree().root.children;
+        var target = null;
+        nodes.forEach(function (node) {
+            if (String(node.id) === selected || (node.children || []).some(function (child) { return String(child.id) === selected; })) target = String(node.id);
+        });
+        function show(animated) {
+            var x = selected === ME ? 0 : places.current[target];
+            if (scroller.current && typeof x === "number") scroller.current.scrollTo({ x: Math.max(0, x - 2 * TILE), y: 0, animated: animated });
+        }
+        React.useEffect(function () { attempt("Server dock", function () { if (moved.current) show(true); }); }, [selected]);
+        function place(id) {
+            return function (event) {
+                places.current[id] = event.nativeEvent.layout.x;
+                if (moved.current || id !== target) return;
+                moved.current = true;
+                attempt("Server dock", function () { show(false); });
+            };
+        }
+        var quiet = alpha(look.line, 0.1), readAll = globalThis.__readAllPress;
+        var items = [
+            // The Read All plugin shares its button this way, for docks like this one.
+            typeof readAll === "function" ? tile("read", "Read All", { width: 40, onPress: tap(function () { globalThis.__readAllPress(); }), onLongPress: tap(function () { (globalThis.__readAllLongPress || globalThis.__readAllPress)(); }) },
+                h(RN.View, { key: "all", style: { width: 40, height: TILE, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: quiet } },
+                    h(RN.Text, { allowFontScaling: false, numberOfLines: 2, style: { color: look.text, fontSize: 11, lineHeight: 14, fontWeight: "600", textAlign: "center" } }, "Read all"))) : null,
+            tile("dms", "Direct messages", { selected: selected === ME, mark: { unread: unreadDms }, onPress: tap(function () { parts.open(ME); }) },
+                square("icon", selected === ME ? look.button : quiet, glyph(parts.ChatIcon, "DM", selected === ME ? "#ffffff" : look.text))),
+            h(RN.View, { key: "line", style: { width: hairline() * 2, height: 28, borderRadius: 1, backgroundColor: alpha(look.line, 0.25) } })
+        ].concat(nodes.map(function (node) {
+            var id = String(node.id);
+            if (node.type === "folder") return h(FolderTile, { key: id, node: node, selected: selected, onLayout: place(id) });
+            return h(ServerTile, { key: id, id: id, selected: id === selected, onLayout: place(id) });
+        }), parts.add ? tile("add", "Add a server", { onPress: tap(function () { parts.add.openCreateGuildModal(); }) }, square("icon", quiet, glyph(parts.PlusIcon, "+", look.text))) : null);
+        var list = h(RN.ScrollView, {
+            ref: scroller, horizontal: true, showsHorizontalScrollIndicator: false, scrollsToTop: false, style: { flex: 1 },
+            contentContainerStyle: { alignItems: "center", gap: 10, paddingHorizontal: DOCK_PAD }
+        }, items);
+        return h(RN.View, { style: { position: "absolute", left: margin, right: margin, bottom: bottom, height: DOCK_HEIGHT } },
+            h(RN.View, { key: "row", style: { flex: 1, borderRadius: RADIUS.sheet, overflow: "hidden" } }, parts.gesture ? h(parts.Detector, { gesture: parts.gesture }, list) : list),
+            glass(RADIUS.sheet, "70%"));
+    }
+
+    // ------------------------------------------------------------------
+    // Server organizer. It works on a copy: [{ folder, id, name, color, servers }], where a server outside a
+    // folder is an entry of its own. Discord only hears about it when the person taps Apply.
+
+    var MAX_FOLDER_NAME = 32;
+    /** At least this long between two saves, so the button cannot be used to flood Discord. */
+    var SAVE_PAUSE_MS = 10000;
+    var lastSave = 0;
+    var FOLDER_COLORS = [[0x3b8fe8, "Blue"], [0x8a6cf0, "Violet"], [0x2fa87a, "Green"], [0xe0713c, "Orange"], [0xd9558a, "Pink"], [0xc99a2e, "Gold"], [0x7b8794, "Grey"]];
+    /** Words that say what a server is about. Short ones have to match a whole word. */
+    var KINDS = [
+        ["Gaming", 0x3b8fe8, "game games gaming gamer gamers minecraft roblox valorant fortnite genshin honkai steam xbox playstation psx ps2 ps3 ps4 ps5 psp nintendo emulator emulation esports league overwatch csgo cs2 gta osu pokemon palworld terraria speedrun porting ported modding mods rpg mmo dnd dungeon warframe destiny helldivers"],
+        ["Tech and code", 0x2fa87a, "code coding developer developers devs dev programming programmer python javascript typescript rustlang linux github opensource software hardware android jailbreak sideload tweaks homelab hacking cyber security webdev startup crypto ai"],
+        ["Art and design", 0xd9558a, "art arts artist artists design designer designers drawing illustration animation photography photo blender figma graphic creative"],
+        ["Music", 0x8a6cf0, "music musician producer producers spotify band guitar piano vocaloid kpop rap edm audio hiphop"],
+        ["Anime and shows", 0xe0713c, "anime manga otaku waifu weeb vtuber hololive movies movie netflix cinema"],
+        ["Study", 0xc99a2e, "study studying school university college student students campus homework math maths physics science language languages english spanish japanese learning"]
+    ];
+
+    function folderNodes() {
+        var sorted = metro.findByStoreName("SortedGuildStore");
+        return sorted.getGuildsTree().root.children.map(function (node) {
+            return node.type === "folder"
+                ? { folder: true, id: node.id, name: node.name || "", color: node.color == null ? null : node.color, servers: node.children.map(function (child) { return String(child.id); }) }
+                : { folder: false, servers: [String(node.id)] };
+        }).filter(function (entry) { return entry.servers.length > 0; });
+    }
+    function copyPlan(plan) { return JSON.parse(JSON.stringify(plan)); }
+    /** The same shape Discord's own list has when it saves. */
+    function forDiscord(plan) {
+        return plan.map(function (entry) {
+            if (!entry.folder) return { guildIds: entry.servers.slice() };
+            var name = String(entry.name || "").trim().slice(0, MAX_FOLDER_NAME);
+            return { folderId: entry.id, folderName: name || undefined, folderColor: entry.color == null ? undefined : entry.color, guildIds: entry.servers.slice() };
+        });
+    }
+    function planKey(plan) {
+        return JSON.stringify(forDiscord(plan).map(function (item) {
+            return [item.folderId == null ? "" : String(item.folderId), item.folderName || "", item.folderColor == null ? "" : String(item.folderColor), item.guildIds];
+        }));
+    }
+    function samePlan(a, b) { return planKey(a) === planKey(b); }
+    function allServers(plan) { return plan.reduce(function (list, entry) { return list.concat(entry.servers); }, []); }
+    /** Every server exactly once, in both. Without this nothing is saved, so a mistake here can never lose a server. */
+    function complete(plan, current) {
+        var a = allServers(plan).sort(), b = allServers(current).sort();
+        return a.length > 0 && a.join() === b.join() && a.every(function (id, i) { return i === 0 || id !== a[i - 1]; });
+    }
+    /** `plan` with the servers of `current`: left ones go, joined ones come first, as Discord does it. */
+    function fitTo(plan, current) {
+        var have = allServers(current), used = {};
+        var kept = copyPlan(plan).map(function (entry) {
+            entry.servers = entry.servers.filter(function (id) {
+                if (used[id] || have.indexOf(id) === -1) return false;
+                return (used[id] = true);
+            });
+            return entry;
+        }).filter(function (entry) { return entry.servers.length > 0; });
+        return have.filter(function (id) { return !used[id]; }).map(function (id) { return { folder: false, servers: [id] }; }).concat(kept);
+    }
+    function newFolderId(plan) {
+        var id;
+        do id = Math.floor(Math.random() * 4294967296); while (plan.some(function (entry) { return entry.id === id; }));
+        return id;
+    }
+    /** Takes `ids` out of where they are. A new folder goes where the first of them was. */
+    function moveServers(plan, ids, folderId, fresh) {
+        var next = [], placed = false;
+        copyPlan(plan).forEach(function (entry) {
+            var taken = entry.servers.filter(function (id) { return ids.indexOf(id) !== -1; });
+            var staying = entry.folder && entry.id === folderId;
+            if (fresh && taken.length && !placed) {
+                placed = true;
+                next.push(Object.assign({ folder: true, id: folderId, servers: ids.slice() }, fresh));
+            }
+            if (!staying) entry.servers = entry.servers.filter(function (id) { return ids.indexOf(id) === -1; });
+            if (staying) entry.servers = entry.servers.concat(ids.filter(function (id) { return entry.servers.indexOf(id) === -1; }));
+            if (entry.servers.length) next.push(entry);
+            if (folderId === null) taken.forEach(function (id) { next.push({ folder: false, servers: [id] }); });
+        });
+        return next;
+    }
+
+    function plainWords(text) {
+        var clean = String(text || "");
+        try { clean = clean.normalize("NFKD"); } catch (e) { /* fancy letters are then not understood */ }
+        return clean.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    }
+    /** What a server is about, from its name and description on this device. null when that does not say. */
+    function kindOf(guild, me) {
+        var name = plainWords(guild.name), about = plainWords(guild.description), best = null, most = 0;
+        function hits(words, kind) {
+            var joined = words.join(" ");
+            return kind[2].split(" ").filter(function (word) { return word.length < 5 ? words.indexOf(word) !== -1 : joined.indexOf(word) !== -1; }).length;
+        }
+        KINDS.forEach(function (kind) {
+            var score = 3 * hits(name, kind) + hits(about, kind);
+            if (score > most) {
+                most = score;
+                best = kind;
+            }
+        });
+        if (guild.hubType != null) return KINDS[5];
+        return best || (me && String(guild.ownerId) === me ? ["My servers", 0x7b8794] : null);
+    }
+    /** Groups servers that are not in a folder yet. Existing folders are only added to when the name fits. */
+    function suggest(plan, guilds, me) {
+        var groups = {}, next = plan;
+        plan.forEach(function (entry) {
+            var guild = entry.folder ? null : guilds.getGuild(entry.servers[0]);
+            var kind = guild && kindOf(guild, me);
+            if (kind) (groups[kind[0]] = groups[kind[0]] || { kind: kind, ids: [] }).ids.push(entry.servers[0]);
+        });
+        Object.keys(groups).forEach(function (name) {
+            var ids = groups[name].ids;
+            var known = next.filter(function (entry) { return entry.folder && String(entry.name).trim().toLowerCase() === name.toLowerCase(); })[0];
+            if (known) next = moveServers(next, ids, known.id, null);
+            else if (ids.length > 1) next = moveServers(next, ids, newFolderId(next), { name: name, color: groups[name].kind[1] });
+        });
+        return next;
+    }
+
+    /** What applying would change, in words: [[title, detail]]. */
+    function planChanges(before, after, nameOf) {
+        var lines = [];
+        function names(ids) { return ids.map(nameOf).join(", "); }
+        function title(entry) { return String(entry.name || "").trim() || "Folder without a name"; }
+        function known(plan, id) { return plan.filter(function (entry) { return entry.folder && entry.id === id; })[0]; }
+        after.forEach(function (entry) {
+            if (!entry.folder) return;
+            var old = known(before, entry.id);
+            if (!old) {
+                lines.push(["New folder: " + title(entry), names(entry.servers)]);
+                return;
+            }
+            var added = entry.servers.filter(function (id) { return old.servers.indexOf(id) === -1; });
+            var gone = old.servers.filter(function (id) { return entry.servers.indexOf(id) === -1; });
+            var more = [];
+            if (title(old) !== title(entry)) more.push("New name, it was " + title(old));
+            if (old.color !== entry.color) more.push("New color");
+            if (added.length) more.push("Added: " + names(added));
+            if (gone.length) more.push("Taken out: " + names(gone));
+            if (more.length) lines.push(["Changed folder: " + title(entry), more.join(". ")]);
+        });
+        before.forEach(function (entry) {
+            if (entry.folder && !known(after, entry.id)) lines.push(["Folder removed: " + title(entry), "You stay in all of its servers: " + names(entry.servers)]);
+        });
+        if (!lines.length && !samePlan(before, after)) lines.push(["New order", "Only the order of your list changes"]);
+        return lines;
+    }
+
+    /** One save through Discord's own function, the one it calls after you drag a server. Tells `done(error)`. */
+    function saveToDiscord(plan, base, done) {
+        try {
+            var exports = byPath(FILES.saveFolders), save = exports && exports.saveGuildFolders;
+            if (typeof save !== "function") throw new Error("Discord's save function was not found. Nothing was changed");
+            var current = folderNodes();
+            if (!samePlan(base, current)) throw new Error("changed");
+            if (!complete(plan, current)) throw new Error("The new list does not match your servers. Nothing was changed");
+            if (lastSave && Date.now() - lastSave < SAVE_PAUSE_MS) throw new Error("Wait a few seconds between two changes");
+            lastSave = Date.now();
+            var undo = store.folderUndo;
+            store.folderUndo = { before: copyPlan(base), at: Date.now() };
+            Promise.resolve(save(forDiscord(plan))).then(function () {
+                done(samePlan(plan, folderNodes()) ? null : new Error("Discord did not take over everything. Look at your server list before you go on"));
+            }, function (error) {
+                store.folderUndo = undo || null;
+                done(error);
+            });
+        } catch (e) {
+            done(e);
+        }
+    }
+
+    function Organizer(props) {
+        var React = ReactLib(), RN = Native(), kit = props.kit, view = kit.view;
+        var first = React.useState(folderNodes)[0];
+        var base = React.useState(first), plan = React.useState(first), picked = React.useState([]), opened = React.useState({});
+        var step = React.useState("edit"), busy = React.useState(false), message = React.useState("");
+        var guilds = metro.findByStoreName("GuildStore");
+        var Icon = attempt("Server icon", function () { return byPath(FILES.guildIcon).default; });
+        var changed = !samePlan(base[0], plan[0]), chosen = picked[0];
+
+        function nameOf(id) {
+            var guild = guilds && guilds.getGuild(id);
+            return guild ? guild.name : "Server that is not available";
+        }
+        function update(next, text) {
+            plan[1](next);
+            picked[1]([]);
+            message[1](text || "");
+        }
+        function pick(id) { picked[1](chosen.indexOf(id) === -1 ? chosen.concat(id) : chosen.filter(function (other) { return other !== id; })); }
+        function edit(id, changes) {
+            plan[1](plan[0].map(function (entry) { return entry.folder && entry.id === id ? Object.assign({}, entry, changes) : entry; }));
+        }
+        function open(id, value) {
+            var next = Object.assign({}, opened[0]);
+            next[id] = value;
+            opened[1](next);
+        }
+        function newFolder() {
+            var id = newFolderId(plan[0]);
+            update(moveServers(plan[0], chosen, id, { name: "New folder", color: FOLDER_COLORS[0][0] }), "Folder made. Give it a name below.");
+            open(id, true);
+        }
+        function autoSort() {
+            var next = suggest(plan[0], guilds, currentUserId());
+            update(next, samePlan(next, plan[0]) ? "No groups found in the names and descriptions. Pick servers yourself below." : "Here is a suggestion. Change anything you like, then review it.");
+        }
+        function undo() {
+            var current = folderNodes(), saved = store.folderUndo;
+            base[1](current);
+            plan[1](fitTo(saved.before, current));
+            picked[1]([]);
+            step[1]("review");
+            message[1]("This puts your folders back to how they were before the last change made here.");
+        }
+        function apply() {
+            if (busy[0]) return;
+            busy[1](true);
+            saveToDiscord(plan[0], base[0], function (error) {
+                busy[1](false);
+                var current = attempt("Server list", folderNodes) || base[0];
+                if (error && error.message === "changed") {
+                    plan[1](fitTo(plan[0], current));
+                    base[1](current);
+                    step[1]("edit");
+                    message[1]("Your server list changed meanwhile, so nothing was saved. Check the folders again.");
+                } else if (error) {
+                    note("Server folders", error);
+                    message[1](describe(error));
+                } else {
+                    base[1](current);
+                    plan[1](current);
+                    step[1]("edit");
+                    message[1]("Applied. Discord saves it to your account in the background. You can undo it here.");
+                }
+            });
+        }
+
+        function button(key, title, onPress, main, off) {
+            return h(RN.TouchableOpacity, {
+                key: key, onPress: off ? undefined : onPress, disabled: !!off, accessibilityRole: "button", accessibilityLabel: title, accessibilityState: { disabled: !!off },
+                style: { minHeight: 48, borderRadius: RADIUS.control, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", opacity: off ? 0.5 : 1, backgroundColor: main ? view.button : alpha(kit.faint, 0.14) }
+            }, h(RN.Text, { style: { color: main ? "#ffffff" : kit.text, fontSize: 16, fontWeight: "600" } }, title));
+        }
+        function server(id) {
+            var guild = guilds && guilds.getGuild(id), on = chosen.indexOf(id) !== -1;
+            return h(RN.TouchableOpacity, {
+                key: id, onPress: function () { pick(id); }, accessibilityRole: "checkbox", accessibilityLabel: nameOf(id), accessibilityState: { checked: on },
+                style: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingHorizontal: 12, borderRadius: RADIUS.control, backgroundColor: on ? alpha(view.accent, 0.16) : "transparent" }
+            },
+                Icon && guild ? h(Icon, { key: "icon", guild: guild, size: "SMALL_36", selected: false }) : h(RN.View, { key: "icon", style: { width: 36, height: 36, borderRadius: 12, backgroundColor: alpha(kit.faint, 0.2) } }),
+                h(RN.Text, { key: "name", numberOfLines: 1, style: { flex: 1, color: kit.text, fontSize: 16, fontWeight: "500" } }, nameOf(id)),
+                h(RN.View, { key: "check", style: { width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", borderWidth: on ? 0 : 1.5, borderColor: alpha(kit.faint, 0.6), backgroundColor: on ? view.button : "transparent" } },
+                    on ? h(RN.Text, { allowFontScaling: false, style: { color: "#ffffff", fontSize: 14, fontWeight: "700" } }, "\u2713") : null));
+        }
+        function card(key, content) {
+            return h(RN.View, { key: key, style: { borderRadius: RADIUS.card, borderWidth: hairline(), borderColor: alpha(kit.faint, 0.3), backgroundColor: alpha(kit.faint, 0.08), padding: 8, gap: 4 } }, content);
+        }
+        function folder(entry) {
+            var isNew = !base[0].some(function (old) { return old.folder && old.id === entry.id; });
+            var isOpen = opened[0][entry.id] === undefined ? isNew : opened[0][entry.id];
+            var title = String(entry.name).trim() || "Folder without a name";
+            return card("f" + entry.id, [
+                h(RN.TouchableOpacity, {
+                    key: "head", onPress: function () { open(entry.id, !isOpen); }, accessibilityRole: "button", accessibilityLabel: title, accessibilityState: { expanded: isOpen },
+                    style: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48, paddingHorizontal: 8 }
+                },
+                    h(RN.View, { key: "color", style: { width: 14, height: 14, borderRadius: 7, backgroundColor: entry.color == null ? view.button : "#" + ("00000" + Number(entry.color).toString(16)).slice(-6) } }),
+                    h(RN.Text, { key: "name", numberOfLines: 1, style: { flex: 1, color: kit.text, fontSize: 16, fontWeight: "600" } }, title),
+                    h(RN.Text, { key: "count", style: { color: kit.faint, fontSize: 14 } }, entry.servers.length + (isOpen ? "  Close" : "  Edit"))),
+                isOpen ? h(RN.TextInput, {
+                    key: "input", value: entry.name, maxLength: MAX_FOLDER_NAME, placeholder: "Folder name", placeholderTextColor: kit.faint, accessibilityLabel: "Name of " + title, returnKeyType: "done",
+                    onChangeText: function (text) { edit(entry.id, { name: text }); }, keyboardAppearance: kit.light ? "light" : "dark",
+                    style: { color: kit.text, fontSize: 16, minHeight: 48, borderRadius: RADIUS.control, backgroundColor: alpha(kit.faint, 0.12), paddingHorizontal: 16, paddingVertical: 12 }
+                }) : null,
+                isOpen ? h(RN.View, { key: "colors", style: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 4 } }, FOLDER_COLORS.map(function (color) {
+                    var on = entry.color === color[0];
+                    return h(RN.TouchableOpacity, {
+                        key: color[1], onPress: function () { edit(entry.id, { color: color[0] }); }, accessibilityRole: "button", accessibilityLabel: color[1], accessibilityState: { selected: on },
+                        style: { width: 40, height: 44, alignItems: "center", justifyContent: "center" }
+                    }, h(RN.View, { style: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: on ? kit.text : "transparent", backgroundColor: "#" + color[0].toString(16) } }));
+                })) : null
+            ].concat(isOpen ? entry.servers.map(server) : [], isOpen ? button("split", "Remove this folder", function () { update(moveServers(plan[0], entry.servers, null, null)); }) : []));
+        }
+
+        var folders = plan[0].filter(function (entry) { return entry.folder; });
+        var loose = plan[0].filter(function (entry) { return !entry.folder; });
+        var info = message[0] ? h(RN.Text, { key: "message", accessibilityLiveRegion: "polite", style: { color: kit.text, fontSize: 15, lineHeight: 21 } }, message[0]) : null;
+        var body, bar = null;
+        if (step[0] === "review") {
+            var lines = planChanges(base[0], plan[0], nameOf);
+            body = [
+                info,
+                kit.group("changes", "What will change", lines.length ? lines.map(function (line, i) { return kit.row("c" + i, line[0], line[1]); }) : [kit.row("none", "Nothing changes")]),
+                kit.hint("sync", "Folders belong to your Discord account, so they also change on your computer and other devices. Everything is sent as one normal settings save, the same as after dragging one server. You do not leave any server."),
+                button("apply", busy[0] ? "Applying..." : "Apply to my Discord account", apply, true, busy[0] || !lines.length),
+                button("back", "Back, change nothing yet", function () { step[1]("edit"); message[1](""); }, false, busy[0])
+            ];
+        } else {
+            body = [
+                kit.group("top", undefined, [
+                    kit.row("close", "Back to Dewglass settings", changed ? "Leaves without applying" : undefined, props.onClose),
+                    kit.row("auto", "Suggest folders", "Groups servers that are not in a folder, by name and description. Nothing leaves your phone.", autoSort)
+                ].concat(store.folderUndo && Array.isArray(store.folderUndo.before) ? [kit.row("undo", "Undo the last folder change", "Shows what goes back first", undo)] : [])),
+                info,
+                kit.hint("how", "Tap servers to select them, then choose what to do at the bottom. Nothing is saved until you review it and tap Apply."),
+                folders.length ? kit.heading("folders", "Folders") : null
+            ].concat(folders.map(folder), kit.heading("loose", "Not in a folder"), loose.length ? card("loose-card", loose.map(function (entry) { return server(entry.servers[0]); })) : kit.hint("all", "All of your servers are in folders."));
+            var actions = [];
+            if (chosen.length) {
+                actions = [button("new", "New folder", newFolder, true)].concat(folders.map(function (entry) {
+                    return button("to" + entry.id, "To " + (String(entry.name).trim() || "folder without a name"), function () { update(moveServers(plan[0], chosen, entry.id, null)); });
+                }), button("out", "Out of folder", function () { update(moveServers(plan[0], chosen.filter(function (id) { return folders.some(function (entry) { return entry.servers.indexOf(id) !== -1; }); }), null, null)); }),
+                    button("clear", "Clear selection", function () { picked[1]([]); }));
+            } else if (changed) actions = [button("review", "Review changes", function () { step[1]("review"); message[1](""); }, true), button("reset", "Start over", function () { update(base[0]); })];
+            if (actions.length) {
+                bar = h(RN.View, { key: "bar", style: { paddingTop: 12, paddingBottom: 34, gap: 8, borderTopWidth: hairline(), borderColor: alpha(kit.faint, 0.3) } },
+                    chosen.length ? h(RN.Text, { key: "count", style: { color: kit.faint, fontSize: 13, paddingHorizontal: 16 } }, chosen.length + " selected") : null,
+                    h(RN.ScrollView, { key: "actions", horizontal: true, showsHorizontalScrollIndicator: false, keyboardShouldPersistTaps: "handled", style: { flexGrow: 0 }, contentContainerStyle: { gap: 8, paddingHorizontal: 16 } }, actions));
+            }
+        }
+        return h(RN.View, { style: { flex: 1 } },
+            h(RN.ScrollView, { key: step[0], style: { flex: 1 }, contentContainerStyle: { padding: 16, paddingBottom: 72, gap: 16 }, keyboardShouldPersistTaps: "handled" }, body), bar);
     }
 
     // ------------------------------------------------------------------
@@ -1141,6 +1820,7 @@
             installHooks();
             applyTheme();
             syncStatusBar();
+            dockChanged();
         } catch (e) {
             stop();
             note("Start", e);
@@ -1150,6 +1830,9 @@
     function stop() {
         running = false;
         removeHooks();
+        // The main screen goes back to Discord's own layout by itself.
+        dock = { parts: null, missing: "", failed: false, shown: false, state: "off", listeners: dock.listeners };
+        dockChanged();
         restoreTheme();
         syncStatusBar();
     }
@@ -1272,7 +1955,8 @@
             ["Dewglass " + VERSION, store.safeMode ? "Safe mode" : running ? "On" : "Off"],
             ["Native blur", store.blur === false ? "switched off" : blurState],
             ["Colors and wallpaper", themeState],
-            ["Launch screen", store.launchScreen === false ? "switched off" : launch.state]
+            ["Launch screen", store.launchScreen === false ? "switched off" : launch.state],
+            ["Server icons", store.areas.dock === false ? "Discord's own list" : dock.state]
         ];
         Object.keys(hooks).forEach(function (label) {
             var entry = hooks[label];
@@ -1295,6 +1979,7 @@
         var RN = Native();
         var redraw = React.useReducer(function (n) { return n + 1; }, 0)[1];
         var accentText = React.useState(store.accent || "");
+        var organizing = React.useState(false);
         var ui = attempt("Settings components", function () { return metro.findByProps("TableRow", "TableRowGroup", "Stack"); });
         var switches = attempt("Settings switch", function () { return metro.findByProps("TableSwitchRow"); });
         // While Dewglass is off, this page still needs its colors for the preview.
@@ -1338,6 +2023,11 @@
         function choices(key, title, items, extra) {
             return h(RN.View, { key: key, style: { gap: 12 } }, heading("title", title),
                 h(RN.View, { key: "items", style: { flexDirection: "row", flexWrap: "wrap", gap: 8 } }, items), extra || null);
+        }
+
+        if (organizing[0]) {
+            return h(Boundary || (Boundary = makeBoundary()), { key: "organizer", onFail: function (error) { note("Server organizer", error); }, fallback: group("broken", undefined, [row("sorry", "The organizer could not open", "Nothing was changed on your account")]) },
+                h(Organizer, { kit: { view: view, light: light, text: text, faint: faint, hint: hint, heading: heading, row: row, group: group }, onClose: function () { organizing[1](false); } }));
         }
 
         var lines = statusLines();
@@ -1397,6 +2087,9 @@
                 autoCorrect: false, autoCapitalize: "none", maxLength: 7, returnKeyType: "done", keyboardAppearance: light ? "light" : "dark",
                 style: { color: text, fontSize: 16, minHeight: 48, borderRadius: RADIUS.control, backgroundColor: alpha(faint, 0.12), paddingHorizontal: 16, paddingVertical: 12 }
             })),
+            group("servers", "Servers", [
+                row("organize", "Organize servers into folders", "Select several at once or start from a suggestion. You review it before anything is saved.", function () { organizing[1](true); })
+            ]),
             group("areas", "Areas", AREAS.map(function (area) {
                 return toggle(area[0], area[1], area[2], store.areas[area[0]] !== false, change(function (value) { store.areas[area[0]] = value; }));
             })),
@@ -1410,7 +2103,7 @@
             ]),
             group("status", "Status", lines.map(function (line, i) { return row("l" + i, line[0], line[1]); })
                 .concat(errors.map(function (line, i) { return row("e" + i, "Error", line); }), row("copy", "Copy status", versionText(), copyStatus))),
-            hint("note", "Only you see this look. Dewglass is unofficial and not made or approved by Discord.")
+            hint("note", "Only you see this look. Server folders you apply are saved to your Discord account. Dewglass is unofficial and not made or approved by Discord.")
         );
     }
 
