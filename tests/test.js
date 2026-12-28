@@ -1522,7 +1522,14 @@ test("backgrounds: disabled by default and a failed launch disables the feature"
     const env = boot({ store, fetcher: () => { requests++; throw new Error("network should remain unused"); } });
     assert.equal(env.store.communityBackgrounds, false); assert.equal(env.store.background.url, store.background.url);
     assert.equal(drawnBack(chatOf(env).tree).length, 0); assert.equal(requests, 0);
-    const control = all(env.settings().tree, n => n.props.label === "Community Backgrounds")[0]; assert(control);
+    let tree = env.settings().tree;
+    let control = all(tree, n => n.props.label === "Community Backgrounds: Off")[0]; assert(control);
+    assert.equal(all(tree, n => n.props.label === "Browse backgrounds").length, 0);
+    control.props.onPress();
+    tree = env.settings().tree;
+    assert.equal(env.store.communityBackgrounds, true);
+    assert.equal(all(tree, n => n.props.label === "Community Backgrounds: On").length, 1);
+    assert.equal(all(tree, n => n.props.label === "Browse backgrounds").length, 1);
     const crash = boot({ store: { communityBackgrounds: true, background: { ...LINK }, myBackgrounds: store.myBackgrounds, booting: true, enabled: true } });
     assert.equal(crash.store.communityBackgrounds, false); assert.equal(crash.store.background, null); assert.deepEqual(crash.store.myBackgrounds, store.myBackgrounds);
 });
