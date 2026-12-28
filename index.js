@@ -3799,6 +3799,8 @@
         set("blur", true, bool);
         set("launchScreen", true, bool);
         set("communityBackgrounds", false, bool);
+        set("settingsOpening", false, bool);
+        set("backgroundCrashRecovery", false, bool);
         set("moveBackground", true, bool);
         set("dim", 0, function (v) { return typeof v === "number" && v >= 0 && v <= 0.95; });
         if (reset || !store.background || typeof store.background !== "object") store.background = null;
