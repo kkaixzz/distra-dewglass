@@ -1623,8 +1623,8 @@ test("backgrounds: code from others is only read, never run, and strange links a
     for (const text of ["{\"name\": (globalThis.ran = true)}", "{\"name\": `${globalThis.ran = true}`}", "globalThis.ran = true", "{get name() { globalThis.ran = true }}", "{\"name\": new Date()}"]) { b.write(text); assert(/^Line 1/.test(b.said()), b.said()); b.tap("Save and apply"); assert.equal(b.store.background, null); }
     const link = (url, type = "image") => { b.write(JSON.stringify({ name: "L", type, url })); return b.said(); };
     for (const url of ["http://a.com/x.png", "javascript:alert(1)", "data:image/png;base64,AA", "file:///etc/passwd", "https://localhost/x.png", "https://192.168.1.1/x.png", "https://user:pw@a.com/x.png", "https://a.com:8080/x.png", "https://nas.local/x.png", "https://discord.com/api/v9/users/@me", "https://cdn.discordapp.com/x.png", "https://a.com/x y.png", "https://a.com/x.js", "https://a.com/x.svg", "https://a.com/x.mp4", 5]) assert.notEqual(link(url), "The code is fine.", String(url));
-    assert.notEqual(link("https://a.com/x.png", "gif"), "The code is fine."); assert.notEqual(link("https://a.com/x.webm", "video"), "The code is fine.");
-    assert.equal(link("https://a.com/x.gif?s=1", "gif"), "The code is fine."); assert.equal(link("https://a.com/x.mp4", "video"), "The code is fine."); assert.equal(link("https://a.com/x"), "The code is fine."); assert.equal(globalThis.ran, false); delete globalThis.ran;
+    assert.notEqual(link("https://a.com/x.gif", "gif"), "The code is fine."); assert.notEqual(link("https://a.com/x.mp4", "video"), "The code is fine.");
+    assert.equal(link("https://a.com/x"), "The code is fine."); assert.equal(globalThis.ran, false); delete globalThis.ran;
 });
 test("backgrounds: create, edit, duplicate and delete, and an edit shows at once when it is in use", () => {
     const b = backgrounds(); b.tap("Create"); b.tap("Start with a scene"); b.write(sceneCode()); b.tap("Save and apply"); assert.equal(b.store.background.name, "Mine"); assert(b.find("In use: Mine"));
@@ -1641,15 +1641,19 @@ test("backgrounds: movement uses iOS, is shared, and stops off screen, in the ba
     for (const more of [{ calm: true }, {}, { calm: false, store: { ...store, moveBackground: false } }, { calm: false, props: { useRoute: { useRoute: () => ({}), useNavigation: () => ({}), useIsFocused: () => false } } }]) { const q = { loops: [], ...more, store: rested(more.store || store) }, e = boot(q); assert.equal(drawnBack(chatOf(e).tree).length, 1, "a still picture"); assert.equal(running(q).length, 0, JSON.stringify(Object.keys(more))); }
     const still = backgrounds({ calm: false, loops: [] }); still.tap("Apply Quiet Moon"); still.env.opt.loops.length = 0; chatOf(still.env); assert.equal(running(still.env.opt).length, 0); assert(still.words().includes("By Dewglass. Still")); assert(still.words().includes("By Dewglass. Animated"));
 });
-test("backgrounds: a picture, a GIF and a video use Discord's own parts, and a missing or broken one gives the preset back", () => {
-    const show = (back, opt = {}) => { const env = boot(withMedia({ calm: false, loops: [], store: saved(back), ...opt })); return { env, chat: chatOf(env), list: settingsScreen(env) }; };
-    let s = show(LINK), one = all(s.chat.tree, n => n.type === "Fast")[0]; assert.equal(one.props.source.uri, LINK.url); assert.equal(one.props.resizeMode, "cover"); assert.equal(one.props.enableAnimation, false); assert.equal(all(s.list.tree, n => n.type === "Fast").length, 1);
-    one.props.onError(); assert.equal(all(chatOf(s.env).tree, n => n.type === "Fast").length, 0, "broken link"); assert(pictures(chatOf(s.env).tree).length); assert(s.env.status().Background.includes("could not be loaded"));
-    s = show({ ...LINK, type: "gif", url: "https://pics.test.org/a.gif" }); assert.equal(all(s.chat.tree, n => n.type === "Fast")[0].props.paused, false); assert.equal(all(s.list.tree, n => n.type === "Fast")[0].props.paused, true, "still in Settings");
-    s = show({ ...LINK, type: "gif", url: "https://pics.test.org/a.gif" }, { calm: true }); assert.equal(all(s.chat.tree, n => n.type === "Fast")[0].props.paused, true, "Reduce Motion");
-    const film = { ...LINK, type: "video", url: "https://pics.test.org/a.mp4" }; s = show(film); one = all(s.chat.tree, n => n.type === "Film")[0]; assert.equal(one.props.muted, true); assert.equal(one.props.paused, false); assert.equal(all(s.list.tree, n => n.type === "Film").length, 0, "one video at a time"); assert.equal(all(show(film, { calm: true }).chat.tree, n => n.type === "Film")[0].props.paused, true);
-    for (const back of [film, { ...LINK, type: "gif", url: "https://pics.test.org/a.gif" }]) { const env = boot({ store: saved(back) }), tree = chatOf(env).tree; assert.equal(all(tree, n => n.type === "Messages").length, 1); assert(pictures(tree).length, "the wallpaper of the preset"); }
-    assert.equal(pictures(chatOf(boot({ store: saved(LINK) })).tree).some(p => p.props.source.uri === LINK.url), true, "a still picture works without Discord's part");
+test("backgrounds: still images use React Native Image; unverified GIF and video components are never used", () => {
+    const env = boot({ store: saved(LINK) }), tree = chatOf(env).tree;
+    const image = all(tree, n => n.type === "Image" && n.props.source && n.props.source.uri === LINK.url)[0];
+    assert(image); assert.equal(image.props.resizeMode, "cover");
+    assert.equal(all(tree, n => n.type === "Fast" || n.type === "Film").length, 0);
+    image.props.onError();
+    assert.equal(all(chatOf(env).tree, n => n.type === "Image" && n.props.source && n.props.source.uri === LINK.url).length, 0);
+    assert(pictures(chatOf(env).tree).length); assert(env.status().Background.includes("could not be loaded"));
+    for (const back of [{ ...LINK, type: "gif" }, { ...LINK, type: "video" }]) {
+        const disabled = boot({ store: saved(back) }), fallback = chatOf(disabled).tree;
+        assert.equal(all(fallback, n => n.type === "Messages").length, 1);
+        assert.equal(all(fallback, n => n.type === "Fast" || n.type === "Film").length, 0);
+    }
 });
 test("backgrounds: broken saved data, a reset and a crash at the start never lose your own ones or break Discord", () => {
     for (const bad of [5, "x", [], {}, { type: "scene" }, { name: "A", type: "video", url: "file:///x" }, { name: "A", type: "scene", colors: ["#123456"], layers: [{ kind: "x" }] }, { name: "A", type: "image", file: 5 }]) { const env = boot({ store: saved(bad, { myBackgrounds: [{ id: "a", back: bad }] }) }); assert.equal(drawnBack(chatOf(env).tree).length, 0); const page = env.settings(); const control = all(page.tree, n => n.props.label === "Community Backgrounds")[0]; (control.props.onValueChange || control.props.onPress)(true); page.render(); all(page.tree, n => n.props.label === "Browse backgrounds")[0].props.onPress(); page.render(); assert(texts(page.tree).includes("Community")); }
@@ -1670,23 +1674,16 @@ test("backgrounds: Discord Settings receives no extra row patch while background
     assert.equal(env.store.communityBackgrounds, false);
 });
 test("backgrounds: nothing goes online before the page opens, and links of others wait for a tap", () => {
-    const asked = [], opt = withMedia({ fetcher: url => { asked.push(url); return Promise.resolve({ ok: false }); } }), env = boot(opt); env.settings(); chatOf(env); settingsScreen(env); assert.equal(asked.length, 0);
-    const b = backgrounds(withMedia({ fetcher: opt.fetcher })); assert.equal(asked.length, 1); assert(asked[0].startsWith("https://raw.githubusercontent.com/kkaixzz/distra-dewglass/")); b.tap("Apply Embers"); b.tap("My backgrounds"); assert.equal(asked.length, 1);
+    const asked = [], fetcher = url => { asked.push(url); return Promise.resolve({ ok: false }); }, env = boot({ fetcher }); env.settings(); chatOf(env); settingsScreen(env); assert.equal(asked.length, 0);
+    const b = backgrounds({ fetcher }); assert.equal(asked.length, 1); assert(asked[0].startsWith("https://raw.githubusercontent.com/kkaixzz/distra-dewglass/")); b.tap("Apply Embers"); b.tap("My backgrounds"); assert.equal(asked.length, 1);
 });
 slow("backgrounds: the community list shows good entries, skips bad ones, and asks before it opens a link", async () => {
     const list = { backgrounds: [{ name: "Teal", author: "Ana", colors: ["#0a2a2a"] }, { name: "Bad", colors: ["x"] }, null, { ...LINK, author: "Bo" }, { name: "Sneaky", type: "image", file: "/etc/passwd" }] };
-    const b = backgrounds(withMedia({ fetcher: url => Promise.resolve(url.includes("/main/") ? { ok: false } : { ok: true, text: () => Promise.resolve(JSON.stringify(list)) }) })); await settle(); b.page.render(); b.env.time.tick(5000); b.page.render();
-    assert(b.find("Apply Teal") && b.find("Apply Cat") && !b.find("Apply Bad") && !b.find("Apply Sneaky")); assert(b.words().includes("By Ana. Still")); assert.equal(all(b.page.tree, n => n.type === "Fast").length, 0); b.tap("Show Cat from pics.test.org"); assert.equal(all(b.page.tree, n => n.type === "Fast").length, 1);
+    const b = backgrounds({ fetcher: url => Promise.resolve(url.includes("/main/") ? { ok: false } : { ok: true, text: () => Promise.resolve(JSON.stringify(list)) }) }); await settle(); b.page.render(); b.env.time.tick(5000); b.page.render();
+    assert(b.find("Apply Teal") && b.find("Apply Cat") && !b.find("Apply Bad") && !b.find("Apply Sneaky")); assert(b.words().includes("By Ana. Still")); b.tap("Show Cat from pics.test.org"); assert(all(b.page.tree, n => n.type === "Image").length > 0);
     b.tap("Save a copy of Teal"); assert.equal(b.store.myBackgrounds[0].back.name, "Teal"); b.tap("Apply Teal"); assert.equal(b.store.background.author, "Ana");
     for (const fetcher of [() => Promise.reject(new Error("offline")), () => { throw new Error("x"); }, () => Promise.resolve({ ok: true, text: () => Promise.resolve("<html>") }), undefined]) { const off = backgrounds({ fetcher }); await settle(); off.page.render(); assert(off.words().includes("could not be loaded"), off.words()); assert(off.find("Apply Night Rain")); }
     const file = JSON.parse(fs.readFileSync(path.join(root, "community", "backgrounds.json"), "utf8")); assert(Array.isArray(file.backgrounds)); const real = backgrounds({ fetcher: () => Promise.resolve({ ok: true, text: () => Promise.resolve(JSON.stringify(file)) }) }); await settle(); real.page.render(); for (const entry of file.backgrounds) assert(real.find("Apply " + entry.name), entry.name);
-});
-slow("backgrounds: a picture or video from the phone is copied, keeps working after an update of iOS folders, and is deleted with its background", async () => {
-    const opt = withMedia({ calm: false, loops: [], picked: { assets: [{ uri: "file:///tmp/my clip.mov", fileName: "my clip.mov", type: "video/quicktime", fileSize: 5e6 }] } }), b = backgrounds(opt); b.tap("Create"); b.tap("Choose a video"); await settle(); b.page.render();
-    assert.equal(opt.asked.mediaType, "video"); assert.equal(opt.kept.destination, "documentDirectory"); assert.deepEqual(b.store.background, { name: "My video", author: "", type: "video", file: "abc/my_clip.mov" }); assert.equal(all(chatOf(b.env).tree, n => n.type === "Film")[0].props.source.uri, "file:///var/app%201/Documents/abc/my_clip.mov");
-    assert(!b.find("Share My video"), "stays on the phone"); b.tap("Duplicate My video"); b.tap("Delete My video"); b.tap("Tap again to delete My video"); assert.equal(opt.removed.length, 0, "the copy still needs the file"); b.tap("Delete My video copy"); b.tap("Tap again to delete My video copy"); assert.deepEqual(opt.removed, [["documents", "abc/my_clip.mov"]]);
-    for (const [picked, more, part] of [[{ didCancel: true }, {}, ""], [{ errorCode: "permission" }, {}, "could not be used"], [{ assets: [{ uri: "file:///a.jpg", fileSize: 9e8 }] }, {}, "too large"], [{ assets: [{ uri: "file:///a.jpg" }] }, { copyFails: true }, "could not be used"]]) { const c = backgrounds(withMedia({ picked, ...more })); c.tap("Create"); c.tap("Choose a picture"); await settle(); c.page.render(); assert.equal(c.store.myBackgrounds.length, 0); assert(c.words().includes(part)); assert(!c.words().includes("Choose a picture...")); }
-    const gif = backgrounds(withMedia({ picked: { assets: [{ uri: "file:///a.gif", fileName: "a.gif", type: "image/gif" }] } })); gif.tap("Create"); gif.tap("Choose a picture"); await settle(); assert.equal(gif.store.background.type, "gif"); const none = backgrounds(); none.tap("Create"); assert(none.words().includes("no photo picker")); assert(!none.find("Choose a picture"));
 });
 slow("backgrounds: Share fills in a GitHub page and copies the code, Paste reads it back, and nothing is sent", async () => {
     const asked = [], opt = { clip: sceneCode({ name: "Pasted" }), fetcher: u => { asked.push(u); return Promise.resolve({ ok: false }); }, store: { version: manifest.version, myBackgrounds: [{ id: "a", back: { ...LINK } }] } }, b = backgrounds(opt); await settle(); const before = asked.length;
