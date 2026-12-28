@@ -3852,6 +3852,12 @@
         loadedAt = Date.now();
         defaults(false);
         var withDiscord = startedWithDiscord();
+        if (store.settingsOpening === true) {
+            store.settingsOpening = false;
+            store.communityBackgrounds = false;
+            store.background = null;
+            store.backgroundCrashRecovery = true;
+        }
         if (store.booting === true && store.enabled) {
             store.safeMode = true;
             // A failed launch must never retry the optional native background path.
@@ -3927,6 +3933,16 @@
         var React = ReactLib();
         var RN = Native();
         var redraw = React.useReducer(function (n) { return n + 1; }, 0)[1];
+        // Persist a marker before rendering. If native rendering crashes, the next load disables backgrounds.
+        var settingsWatch = React.useRef(false);
+        if (!settingsWatch.current) {
+            settingsWatch.current = true;
+            store.settingsOpening = true;
+        }
+        React.useEffect(function () {
+            var timer = setTimeout(function () { store.settingsOpening = false; }, STABLE_MS);
+            return function () { clearTimeout(timer); store.settingsOpening = false; };
+        }, []);
         var accentText = React.useState(store.accent || "");
         var organizing = React.useState(false), browsing = React.useState(false), only = !!props && props.only === "backgrounds";
         var ui = attempt("Settings components", function () { return metro.findByProps("TableRow", "TableRowGroup", "Stack"); });
@@ -4047,13 +4063,15 @@
                     h(RN.Text, { key: "name", style: { color: view.text, fontSize: 16, fontWeight: "600" } }, preset().title),
                     h(RN.Text, { key: "glass", style: { color: view.accentText, fontSize: 14, fontWeight: "500" } }, "Glass " + store.strength + "%"))),
             group("backgrounds", "Background", [
-                row("info", "Community Backgrounds", "Currently  + (backgroundsEnabled() ? "On" : "Off") + ". Tap to " + (backgroundsEnabled() ? "turn off" : "turn on") + " optional community scenes. Off keeps the feature inactive.", function () {
+                row("info", "Community Backgrounds", "Currently " + (backgroundsEnabled() ? "On" : "Off") + ". Tap to " + (backgroundsEnabled() ? "turn off" : "turn on") + " optional community scenes. Off keeps the feature inactive.", function () {
                     store.communityBackgrounds = !backgroundsEnabled();
                     if (!store.communityBackgrounds) stopClocks();
+                    else store.backgroundCrashRecovery = false;
                     settingsChanged();
                     redraw();
                 })
             ]),
+            store.backgroundCrashRecovery ? hint("background-recovery", "Community Backgrounds were switched off after the previous Settings screen failed. They remain off until you enable them again.") : null,
             backgroundsEnabled() ? group("backgrounds-page", "Community backgrounds", [
                 row("info", "Browse backgrounds", (view.back ? "Now: " + view.back.name : "Using your preset wallpaper"), function () { browsing[1](true); }, true)
             ]) : null,
