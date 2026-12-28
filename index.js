@@ -4,11 +4,12 @@
     // Dewglass for Distra. Vendetta plugin format: Distra evaluates this file as one expression with
     // `vendetta` in scope, so the file has to start with "(".
     //
-    // Four layers, each of which can fail without the others:
+    // Five layers, each of which can fail without the others:
     //   1. Colors and chat wallpaper, through Distra's own theme engine (distra.themes).
     //   2. Glass shapes and backgrounds, by patching a few Discord components found by their source file path.
     //   3. A short launch screen, through React Native's AppRegistry wrapper.
     //   4. The server dock: your server icons in a glass row above the bar at the bottom.
+    //   5. The Settings screen: glass around Discord's own rows, which keep their own taps, titles and order.
     // The server organizer on the settings page is separate. It works on a copy of your server list.
     // The paths and props were read from Discord 354.6 (the version Distra is built for).
     // Nothing here talks to the network. One thing reaches your Discord account, and only after you tap Apply:
@@ -20,7 +21,7 @@
     //   - One hairline edge and one soft sheen per surface. No shadows under see-through layers.
     //   - Corners come from RADIUS and nowhere else.
 
-    var VERSION = "2.3.0";
+    var VERSION = "2.4.0";
     var THEME_ID = "dewglass";
     /** The id Distra gives a theme that a plugin applies. */
     var OUR_THEME = "plugin:" + THEME_ID;
@@ -33,7 +34,7 @@
     var LAUNCH_WINDOW_MS = 15000;
     /** An area that fails this often is switched off until the next start. */
     var MAX_FAILURES = 3;
-    var RADIUS = { control: 14, card: 20, input: 24, sheet: 28 };
+    var RADIUS = { control: 14, card: 20, input: 24, group: 24, sheet: 28 };
     /** Size of the wallpaper picture. It is a smooth gradient, so iOS can scale it up without visible steps. */
     var WALL_WIDTH = 60, WALL_HEIGHT = 130;
     /** How strong the wallpaper's glow is behind lists. Softer than in chat, because list text is fainter. */
@@ -55,7 +56,8 @@
         ["sheets", "Sheets", "Panels that slide up"],
         ["buttons", "Buttons", "Colors and edges of buttons"],
         ["profile", "Profile page", "Soft banner, glass cards and a frosted bar. Uses Colors"],
-        ["messages", "Tint my messages", "A light tint behind messages you sent"]
+        ["messages", "Tint my messages", "A light tint behind messages you sent"],
+        ["settings", "Glass settings", "Glass cards and a soft glow in Discord's Settings and on this page. Off brings back the normal look. Colors stay."]
     ];
 
     /** hue and sat color every surface. wall holds the two glows of the wallpaper. */
@@ -108,7 +110,13 @@
         profileStyles: "modules/user_profile/native/UserProfileSharedStyles.tsx",
         profileButtons: "modules/user_profile/native/UserProfileTextButtonGroup.tsx",
         badgeSheet: "modules/badges/native/CustomizeBadgesSheet.tsx",
-        badgeList: "modules/user_profile/hooks/useBadges.tsx"
+        badgeList: "modules/user_profile/hooks/useBadges.tsx",
+        settingsList: "modules/settings/native/renderer/SettingListRenderer.tsx",
+        settingsNav: "modules/user_settings/core/native/SettingsNavigator.tsx",
+        searchBar: "design/components/Search/native/SearchBar.native.tsx",
+        inputBox: "design/components/Input/native/InputFieldContainer.native.tsx",
+        rowArrow: "design/components/TableRow/native/TableRowArrow.native.tsx",
+        rowDivider: "design/components/TableRow/native/TableRowDivider.native.tsx"
     };
 
     var running = false;
@@ -522,7 +530,7 @@
             return;
         }
         try {
-            var wanted = AREAS.some(function (area) { return area[0] !== "messages" && area[0] !== "lists" && area[0] !== "dock" && area[0] !== "profile" && on(area[0]); });
+            var wanted = AREAS.some(function (area) { return area[0] !== "messages" && area[0] !== "lists" && area[0] !== "dock" && area[0] !== "profile" && area[0] !== "settings" && on(area[0]); });
             if (!wanted) {
                 restoreTheme();
                 themeState = "not needed";
@@ -1273,6 +1281,50 @@
             }));
             return row;
         });
+
+        // Stays on when Glass settings is off: the wrapper then only hands Discord's list back, so the switch works at once.
+        hook("settingsScreen", "Settings list", "after", fromFile(FILES.settingsList, "SearchableSettingsList"), function (args, element) {
+            var props = element && element.props;
+            if (!props || typeof props.renderItem !== "function" || !Array.isArray(props.data)) return undefined;
+            return h(SettingsScreen, { list: element });
+        });
+
+        hook("settings", "Settings header line", "after", fromFile(FILES.settingsNav, "default"), function (args, element) {
+            // Only the first page: every other page has its own title and `initialParams`.
+            var next = replaceFirst(element, function (props) {
+                return typeof props.options === "function" && typeof props.getComponent === "function" && !("initialParams" in props);
+            }, function (screen) { return ReactLib().cloneElement(screen, { options: withoutLine(screen.props.options) }); }, 0);
+            return next === element ? undefined : next;
+        });
+
+        hook("settings", "Settings search", "before", fromFile(FILES.searchBar, "SearchBar"), function (args) {
+            // `round` is an option of Discord's own search field.
+            return settingsGlass() && args[0] && args[0].testID === SETTINGS_SEARCH ? withProps(args, { round: true }) : undefined;
+        });
+
+        hook("settings", "Settings search box", "after", fromFile(FILES.inputBox, "InputFieldContainer"), function (args, element) {
+            if (!inGlass() || !element || !element.props || !Array.isArray(element.props.style)) return undefined;
+            var clone = ReactLib().cloneElement;
+            return replaceFirst(clone(element, { style: element.props.style.concat(boxStyle()) }), function (props) {
+                return "placeholderTextColor" in props;
+            }, function (field) { return clone(field, { placeholderTextColor: look.faint }); }, 0);
+        });
+
+        hook("settings", "Settings arrows", "after", fromFile(FILES.rowArrow, "TableRowArrow"), function (args, element) {
+            return inGlass() && element && element.props ? ReactLib().cloneElement(element, { style: [element.props.style, SOFT_ARROW] }) : undefined;
+        });
+
+        hook("settings", "Settings dividers", "after", fromFile(FILES.rowDivider, "TableRowDivider"), function (args, element) {
+            return inGlass() && element && element.props ? ReactLib().cloneElement(element, { style: [element.props.style, SOFT_LINE] }) : undefined;
+        });
+
+        hook("settings", "Settings page groups", "after", fromFile(FILES.group, "TableRowGroup"), function (args, element) {
+            if (!inGlass()) return undefined;
+            var next = replaceFirst(element, function (props) {
+                return "accessibilityRole" in props && "accessibilityLabel" in props && Array.isArray(props.style);
+            }, function (box) { return ReactLib().cloneElement(box, { style: box.props.style.concat(groupStyle()) }); }, 0);
+            return next === element ? undefined : next;
+        });
     }
 
     function removeHooks() {
@@ -1280,6 +1332,9 @@
         Object.keys(hooks).forEach(function (label) { hooks[label].state = "off"; });
         made = {};
         styleCache = new WeakMap();
+        rowCache = new WeakMap();
+        tintedIcons = new WeakMap();
+        accountRow = null;
         userStore = null;
     }
 
@@ -1606,6 +1661,358 @@
             glass(RADIUS.sheet, DOCK_SHEEN, { inOrder: true, minOpacity: DOCK_FROST }),
             h(RN.View, { key: "row", style: { flex: 1, borderRadius: RADIUS.sheet, overflow: "hidden" } },
                 parts.gesture ? h(parts.Detector, { key: "list", gesture: parts.gesture }, list) : list, end(false), end(true)));
+    }
+
+    // ------------------------------------------------------------------
+    // Layer 5: the Settings screen
+    //
+    // Discord 354.6 draws it as one list: a title, a row, a row. Every row stays Discord's own component with its own
+    // tap, badge and switch. Dewglass draws a frame around it, tints its icon and puts one picture behind the list.
+    // There is no blur here, and nothing that moves, so scrolling stays cheap and Reduce Motion has nothing to stop.
+
+    var SETTINGS_SEARCH = "user_settings_search_input";
+    /** The kinds of rows Discord has in this list. Anything new is left as Discord draws it. */
+    var FRAMED = ["route", "pressable", "toggle", "static"];
+    var SOFT_ARROW = { opacity: 0.6, transform: [{ scale: 0.8 }] };
+    var SOFT_LINE = { opacity: 0.5 };
+    var ICON_TILE = 32, FACE = 56;
+    /** True inside a part that Dewglass draws as glass settings, so shared rows elsewhere never change. */
+    var GlassScope = null;
+    var rowCache = new WeakMap(), rowMakers = new WeakMap(), headers = new WeakMap(), tintedIcons = new WeakMap(), lineOptions = new WeakMap();
+    /** Discord's own Account row: { item, made }. The card at the top is this row with another title. */
+    var accountRow = null;
+    /** Names of the props of the list and its rows, for Copy Settings info. */
+    var settingsSeen = null;
+
+    function discordIsLight() {
+        var themeStore = attempt("Theme", function () { return metro.findByStoreName("ThemeStore"); });
+        return !!themeStore && themeStore.theme === "light";
+    }
+
+    /** Without our colors, Discord's own text has to fit on the preset: a dark glow below black text helps nobody. */
+    function settingsGlass() {
+        if (!look || !on("settings")) return false;
+        return on("colors") || discordIsLight() === look.light;
+    }
+
+    function scope() { return GlassScope || (GlassScope = ReactLib().createContext(false)); }
+    /** Only called while a component is drawn. */
+    function inGlass() { return !!GlassScope && ReactLib().useContext(GlassScope) === true && settingsGlass(); }
+
+    function glassFill() { return look.light ? alpha("#ffffff", 0.55) : alpha(look.line, 0.05); }
+    function glassEdge() { return look.light ? alpha("#ffffff", 0.9) : look.edge; }
+    function groupStyle() {
+        return perLook("settingsGroup", function () { return { borderRadius: RADIUS.group, borderWidth: hairline(), borderColor: glassEdge(), backgroundColor: glassFill() }; });
+    }
+    function boxStyle() {
+        return perLook("settingsBox", function () { return { borderWidth: hairline(), borderColor: glassEdge(), backgroundColor: glassFill() }; });
+    }
+    /** One row's part of the card around a group. */
+    function rowFrame(start, end) {
+        return perLook("settingsRow" + !!start + !!end, function () {
+            var top = start ? RADIUS.group : 0, bottom = end ? RADIUS.group : 0, line = hairline();
+            return {
+                overflow: "hidden", backgroundColor: glassFill(), borderColor: glassEdge(),
+                borderLeftWidth: line, borderRightWidth: line, borderTopWidth: start ? line : 0, borderBottomWidth: end ? line : 0,
+                borderTopLeftRadius: top, borderTopRightRadius: top, borderBottomLeftRadius: bottom, borderBottomRightRadius: bottom
+            };
+        });
+    }
+
+    /** The preset's glow. Its top is clear, so it grows out of the header's color without a line. */
+    function settingsPicture() {
+        return perLook("settingsPicture", function () {
+            var RN = Native();
+            return h(RN.View, { key: "dewglass-glow", pointerEvents: "none", style: fillStyle() },
+                h(RN.Image, { source: { uri: wallStrip(look.wall, 0, 1, 0.12, 120) }, resizeMode: "stretch", fadeDuration: 0, accessible: false, style: fillStyle({ width: "100%", height: "100%" }) }));
+        });
+    }
+
+    /** A few related shades of the preset. The same row always gets the same one. */
+    function iconShade(name) {
+        return perLook("shade" + name, function () {
+            var p = look.preset, sum = 0;
+            for (var i = 0; i < name.length; i++) sum = (sum * 31 + name.charCodeAt(i)) % 9973;
+            var hue = [p.hue, toHsl(p.wall[0])[0], toHsl(p.wall[1])[0], (p.hue + 14) % 360][sum % 4], sat = clamp(p.sat * 1.6, 0.12, 0.55);
+            return look.light ? { back: hsl(hue, sat, 0.9), front: hsl(hue, sat, 0.33) } : { back: hsl(hue, sat, 0.27), front: hsl(hue, clamp(sat + 0.2, 0, 0.8), 0.86) };
+        });
+    }
+    function iconTile(shade, content) {
+        return h(Native().View, { style: { width: ICON_TILE, height: ICON_TILE, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: shade.back } }, content);
+    }
+    /** Discord's icon component -> the same icon on a small tile. Kept until the look changes, so rows keep theirs. */
+    function tintedIcon(Icon, name, danger) {
+        var known = tintedIcons.get(Icon);
+        if (!known || known.version !== look.version) tintedIcons.set(Icon, known = { version: look.version, made: {} });
+        if (!known.made[name]) {
+            known.made[name] = function DewglassIcon(props) {
+                var shade = iconShade(name);
+                return iconTile(shade, h(Icon, Object.assign({}, props, { size: "sm", color: danger ? props.color : shade.front })));
+            };
+        }
+        return known.made[name];
+    }
+
+    function SectionTitle(props) {
+        return h(Native().Text, { accessibilityRole: "header", style: { color: look.faint, fontSize: 14, fontWeight: "600", marginLeft: 12, marginBottom: 8 } }, props.text);
+    }
+
+    /** What Discord's row is told instead: a tinted icon, or a smaller section title. Taps are never touched. */
+    function glassItem(item) {
+        var known = rowCache.get(item);
+        if (known && known.version === look.version) return known.item;
+        var next = item, data = item.settingData;
+        if (item.type === "section_header" && typeof item.label === "string") {
+            next = Object.assign({}, item, { label: h(SectionTitle, { text: item.label }) });
+        } else if (item.type === "section_row" && data && data.IconComponent) {
+            next = Object.assign({}, item, { settingData: Object.assign({}, data, { IconComponent: tintedIcon(data.IconComponent, String(item.setting), data.variant === "danger") }) });
+        } else if (item.type === "setting_search_result" && item.IconComponent) {
+            next = Object.assign({}, item, { IconComponent: tintedIcon(item.IconComponent, String(item.setting), false) });
+        }
+        rowCache.set(item, { version: look.version, item: next });
+        return next;
+    }
+
+    /** Discord's `renderItem` -> the same with glass around it. A new one per look, so the list draws its rows again. */
+    function glassRows(render) {
+        var known = rowMakers.get(render);
+        if (known && known.version === look.version) return known.made;
+        function made(info) {
+            var item = info && info.item;
+            if (!item || !settingsGlass()) return render(info);
+            return attempt("Settings row", function () {
+                var data = item.settingData, start, end;
+                if (item.type === "setting_search_result") {
+                    start = item.index === 0;
+                    end = item.index === item.total - 1;
+                } else if (item.type === "section_row_placeholder" || item.type === "section_row" && data && FRAMED.indexOf(data.type) !== -1) {
+                    start = item.start;
+                    end = item.end;
+                } else if (item.type !== "section_header") return null;
+                var element = render(Object.assign({}, info, { item: glassItem(item) }));
+                return item.type === "section_header" || !element ? element : h(Native().View, { style: rowFrame(start, end) }, element);
+            }) || render(info);
+        }
+        rowMakers.set(render, { version: look.version, made: made });
+        return made;
+    }
+
+    /** Your picture and names, read on this device from what Discord already has. */
+    function ProfileTitle() {
+        var RN = Native(), users = metro.findByStoreName("UserStore"), flux = metro.findByProps("useStateFromStores");
+        function me() { return users && users.getCurrentUser(); }
+        var user = flux && flux.useStateFromStores ? flux.useStateFromStores([users], me, []) : me();
+        if (!user) return h(RN.Text, { style: { color: look.text, fontSize: 18, fontWeight: "700" } }, "Account");
+        var name = String(user.globalName || user.username || "Account"), shade = iconShade("profile");
+        var source = attempt("Profile picture", function () { return typeof user.getAvatarSource === "function" ? user.getAvatarSource(undefined, false, 96) : null; });
+        var face = { width: FACE, height: FACE, borderRadius: FACE / 2 };
+        return h(RN.View, { style: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 4 } },
+            source ? h(RN.Image, { key: "face", source: source, accessible: false, style: face })
+                : h(RN.View, { key: "face", style: Object.assign({ alignItems: "center", justifyContent: "center", backgroundColor: shade.back }, face) },
+                    h(RN.Text, { allowFontScaling: false, style: { color: shade.front, fontSize: 22, fontWeight: "700" } }, name.slice(0, 1).toUpperCase())),
+            h(RN.View, { key: "names", style: { flexShrink: 1, gap: 2 } },
+                h(RN.Text, { key: "name", numberOfLines: 2, style: { color: look.text, fontSize: 18, fontWeight: "700" } }, name),
+                user.username ? h(RN.Text, { key: "user", numberOfLines: 1, style: { color: look.faint, fontSize: 14 } }, String(user.username)) : null));
+    }
+    function profileTitle() {
+        return h(Boundary, { onFail: function (error) { note("Profile card", error); }, fallback: h(Native().Text, { style: { color: look.text, fontSize: 18, fontWeight: "700" } }, "Account") }, h(ProfileTitle, {}));
+    }
+
+    function rememberAccount(data) {
+        if (accountRow) return;
+        var item = data.filter(function (row) { return row && row.type === "section_row" && row.setting === "ACCOUNT" && row.settingData && row.settingData.type === "route"; })[0];
+        if (!item) return;
+        accountRow = Object.assign({}, item, {
+            start: true, end: true,
+            settingData: Object.assign({}, item.settingData, { useTitle: profileTitle, useDescription: undefined, useTrailing: undefined, IconComponent: undefined })
+        });
+    }
+
+    /** Discord's search field with the profile card above it. One component per search field, so typing is never interrupted. */
+    function glassHeader(Header, render) {
+        var known = headers.get(Header);
+        if (!known) {
+            known = { render: render };
+            known.made = function DewglassSettingsTop() {
+                var RN = Native(), card = null;
+                useDockUpdates();
+                if (accountRow && settingsGlass()) card = attempt("Profile card", function () { return known.render({ item: accountRow, index: 0 }); });
+                return h(ReactLib().Fragment, null,
+                    card ? h(RN.View, { key: "profile", style: { paddingTop: 16 } }, h(RN.View, { style: rowFrame(true, true) }, card)) : null,
+                    h(Header, { key: "search" }));
+            };
+            headers.set(Header, known);
+        }
+        known.render = render;
+        return known.made;
+    }
+
+    function safeKeys(object) { return object && typeof object === "object" ? Object.keys(object) : []; }
+
+    /** Around Discord's list. While the switch is off it only hands the list back. */
+    function SettingsScreen(props) {
+        var list = props.list;
+        useDockUpdates();
+        if (!settingsGlass()) return list;
+        return attempt("Settings screen", function () {
+            var Header = list.props.ListHeaderComponent, changes = { renderItem: glassRows(list.props.renderItem) };
+            rememberAccount(list.props.data);
+            var row = list.props.data.filter(function (item) { return item && item.settingData; })[0];
+            if (!settingsSeen && row) settingsSeen = { list: safeKeys(list.props), item: safeKeys(row), data: safeKeys(row.settingData) };
+            if (typeof Header === "function" || Header && typeof Header === "object" && !Header.props) changes.ListHeaderComponent = glassHeader(Header, list.props.renderItem);
+            return h(Boundary, {
+                key: "dewglass-settings", fallback: list,
+                onFail: function (error) {
+                    failures.settings = MAX_FAILURES;
+                    note("Settings screen", error);
+                }
+            }, h(scope().Provider, { value: true }, h(Native().View, { style: { flex: 1 } }, settingsPicture(), ReactLib().cloneElement(list, Object.assign({ key: "list" }, changes)))));
+        }) || list;
+    }
+
+    /** The line below the word Settings is a border on the page under it. */
+    function withoutLine(options) {
+        var known = lineOptions.get(options);
+        if (!known) {
+            lineOptions.set(options, known = function () {
+                var made = options.apply(this, arguments);
+                if (!settingsGlass() || !made || !made.contentStyle) return made;
+                return Object.assign({}, made, { contentStyle: Object.assign({}, Native().StyleSheet.flatten(made.contentStyle), { borderTopWidth: 0 }) });
+            });
+        }
+        return known;
+    }
+
+    // ------------------------------------------------------------------
+    // Copy Settings info: which of Discord's components are really on this phone. It reads names of components,
+    // files and props. Values are never read into the text: no messages, names of people, ids or login data.
+
+    var SETTINGS_DIR = "modules/settings/native/", TABLE_DIR = "design/components/TableRow/native/";
+    var PARTS = [
+        ["Screen", "modules/user_settings/overview/native/SettingsOverviewScreen.tsx", "default"],
+        ["List", FILES.settingsList, "SearchableSettingsList"],
+        ["Header", FILES.settingsNav, "default"],
+        ["Search", SETTINGS_DIR + "search/SettingSearchBar.tsx", "default"],
+        ["Search field", FILES.searchBar, "SearchBar"],
+        ["Search box", FILES.inputBox, "InputFieldContainer"],
+        ["Row", TABLE_DIR + "TableRow.native.tsx", "TableRow"],
+        ["Row maker", SETTINGS_DIR + "renderer/SettingRenderer.tsx", "renderSettingItem"],
+        ["Row group", FILES.group, "TableRowGroup"],
+        ["Section title", FILES.group, "TableRowGroupTitle"],
+        ["Icon", TABLE_DIR + "TableRowIcon.native.tsx", "TableRowIcon"],
+        ["Arrow", FILES.rowArrow, "TableRowArrow"],
+        ["Divider", FILES.rowDivider, "TableRowDivider"],
+        ["Account tap", SETTINGS_DIR + "renderer/SettingRendererUtils.tsx", "onRouteSettingOnPress"]
+    ];
+    var probeAnchor = null;
+
+    /** A small class component: React keeps the drawn tree on it, which is how the real screen can be found. */
+    var ProbeAnchor = null;
+    function makeAnchor() {
+        var React = ReactLib();
+        function DewglassProbe(props) { React.Component.call(this, props); }
+        DewglassProbe.prototype = Object.create(React.Component.prototype);
+        DewglassProbe.prototype.constructor = DewglassProbe;
+        DewglassProbe.prototype.componentWillUnmount = function () { if (probeAnchor === this) probeAnchor = null; };
+        DewglassProbe.prototype.render = function () { probeAnchor = this; return null; };
+        return DewglassProbe;
+    }
+
+    /** Only things that look like a name in code. The signed in person's own names are left out as well. */
+    function codeNames(names, limit) {
+        var me = attempt("Settings info", function () { return metro.findByStoreName("UserStore").getCurrentUser(); }) || {};
+        var own = [me.id, me.username, me.globalName].filter(Boolean).map(function (name) { return String(name).toLowerCase(); });
+        return names.filter(function (name) {
+            return typeof name === "string" && /^[A-Za-z_$][A-Za-z0-9_$.-]{0,48}$/.test(name) && !/\d{5}/.test(name) && own.indexOf(name.toLowerCase()) === -1;
+        }).slice(0, limit);
+    }
+    function nameOfType(type) {
+        if (!type) return "";
+        if (typeof type === "string") return type;
+        var name = type.displayName || type.name || type.type && nameOfType(type.type) || type.render && nameOfType(type.render) || "";
+        return codeNames([name], 1)[0] || "";
+    }
+    function kindOfPart(part) {
+        if (typeof part === "function") return "function";
+        if (part && part.type) return "memo";
+        if (part && part.render) return "forwardRef";
+        return part == null ? "missing" : typeof part;
+    }
+
+    /** Goes through what is drawn right now. Returns null when React does not show it. */
+    function eachDrawn(visit) {
+        var fiber = probeAnchor && (probeAnchor._reactInternals || probeAnchor._reactInternalFiber), steps = 0;
+        if (!fiber) return false;
+        while (fiber.return && steps++ < 5000) fiber = fiber.return;
+        if (fiber.stateNode && fiber.stateNode.current) fiber = fiber.stateNode.current;
+        var stack = [[fiber, 0, null]];
+        for (var count = 0; stack.length && count < 60000; count++) {
+            var next = stack.pop(), place = { fiber: next[0], depth: next[1], above: next[2] };
+            if (next[0].sibling) stack.push([next[0].sibling, next[1], next[2]]);
+            visit(place);
+            if (next[0].child) stack.push([next[0].child, next[1] + 1, place]);
+        }
+        return true;
+    }
+
+    function settingsInfo() {
+        var lines = ["Dewglass " + VERSION + " Settings info", versionText(), "Names of components, files and props only.", ""];
+        var parts = PARTS.map(function (part) {
+            var exports = attempt("Settings info", function () { return byPath(part[1]); }), found = exports && exports[part[2]];
+            return { title: part[0], path: part[1], name: part[2], exports: exports, found: found, drawn: 0, props: [] };
+        });
+        function partOf(fiber) {
+            return parts.filter(function (part) {
+                var known = part.found;
+                return known && (typeof known === "function" || typeof known === "object") && (fiber.type === known || fiber.elementType === known || fiber.type === known.type && !!known.type);
+            })[0];
+        }
+        var root = null, places = [];
+        var readable = attempt("Settings info", function () {
+            return eachDrawn(function (place) {
+                var fiber = place.fiber, props = fiber.memoizedProps, part = partOf(fiber);
+                places.push(place);
+                if (part) {
+                    part.drawn += 1;
+                    if (!part.props.length) part.props = codeNames(safeKeys(props), 30);
+                    if (part.title === "Screen" && !root) root = place;
+                }
+                if (!root && props && props.testID === SETTINGS_SEARCH) root = place;
+            });
+        });
+        // The screen component can have another file on this version: then go up from the search field.
+        for (var up = 0; root && parts[0].drawn === 0 && up < 14 && root.above; up++) root = root.above;
+        parts.forEach(function (part) {
+            lines.push(part.title + ": " + part.name + " in " + part.path);
+            lines.push("  " + (part.exports ? kindOfPart(part.found) + ", exports " + (codeNames(safeKeys(part.exports), 12).join(" ") || "none") : "file not found") + ", drawn " + part.drawn);
+            if (part.props.length) lines.push("  props " + part.props.join(" "));
+        });
+        if (settingsSeen) {
+            lines.push("", "List props: " + codeNames(settingsSeen.list, 30).join(" "), "Row data: " + codeNames(settingsSeen.item, 20).join(" "), "Row settings: " + codeNames(settingsSeen.data, 30).join(" "));
+        }
+        lines.push("", "Patches");
+        Object.keys(hooks).forEach(function (label) {
+            if (/^Settings/.test(label)) lines.push("  " + label + ": " + hooks[label].state + ", " + hooks[label].seen);
+        });
+        lines.push("", root ? "Drawn screen" : readable ? "The main Settings screen was not open" : "React's tree could not be read");
+        if (root) {
+            var above = [];
+            for (var place = root.above; place; place = place.above) if (nameOfType(place.fiber.type)) above.push(nameOfType(place.fiber.type));
+            lines.push("  inside " + above.slice(0, 30).join(" < "));
+            var used = {}, more = 0;
+            places.forEach(function (item) {
+                var inside = item, parent = "";
+                while (inside && inside !== root) {
+                    inside = inside.above;
+                    if (inside && !parent) parent = nameOfType(inside.fiber.type);
+                }
+                var name = nameOfType(item.fiber.type), key = parent + ">" + name;
+                if (!inside || !name || used[key]) return;
+                used[key] = true;
+                if (++more <= 90) lines.push("  " + (parent ? parent + " > " : "") + name + " (" + codeNames(safeKeys(item.fiber.memoizedProps), 14).join(" ") + ")");
+            });
+        }
+        return { text: lines.join("\n"), open: !!root };
     }
 
     // ------------------------------------------------------------------
@@ -2174,7 +2581,8 @@
             ["Native blur", store.blur === false ? "switched off" : blurState],
             ["Colors and wallpaper", themeState],
             ["Launch screen", store.launchScreen === false ? "switched off" : launch.state],
-            ["Server icons", store.areas.dock === false ? "Discord's own list" : dock.state]
+            ["Server icons", store.areas.dock === false ? "Discord's own list" : dock.state],
+            ["Settings look", store.areas.settings === false ? "Discord's own" : settingsGlass() ? "glass" : running && look && !on("colors") ? "Discord's own, the preset needs Colors here" : "Discord's own"]
         ];
         Object.keys(hooks).forEach(function (label) {
             var entry = hooks[label];
@@ -2190,6 +2598,23 @@
         } catch (e) {
             return "Unknown version";
         }
+    }
+
+    /** Row -> one of Discord's own icons. A missing one only means a row without a picture. */
+    var PAGE_ICONS = {
+        enabled: "MagicWandIcon", settings: "SettingsIcon", info: "CopyIcon", copy: "CopyIcon", dock: "ServerIcon", organize: "FolderIcon", colors: "PaintPaletteIcon", wallpaper: "ImageIcon",
+        lists: "ListBulletsIcon", tabBar: "HomeIcon", chatInput: "KeyboardIcon", headers: "WindowTopIcon", cards: "AppsIcon", sheets: "ScreenIcon", buttons: "StarIcon", profile: "UserIcon",
+        messages: "ChatIcon", blur: "EyeIcon", launch: "MobilePhoneIcon", reload: "RefreshIcon", reset: "RetryIcon"
+    };
+    var pageIcons = {};
+    function pageIcon(key) {
+        var name = PAGE_ICONS[key];
+        if (!name) return undefined;
+        if (!(name in pageIcons)) {
+            var found = attempt("Settings icon", function () { return byPath("design/components/Icon/native/redesign/generated/" + name + ".tsx"); });
+            pageIcons[name] = found && found[name] || null;
+        }
+        return pageIcons[name] ? iconTile(iconShade(key), h(pageIcons[name], { size: "sm", color: iconShade(key).front })) : undefined;
     }
 
     function Settings() {
@@ -2212,21 +2637,29 @@
                 redraw();
             };
         }
+        // Read once per drawing: with it off, this page is as plain as before.
+        var glassy = settingsGlass();
+        function pageGlass(content) {
+            if (!glassy) return content;
+            return h(scope().Provider, { value: true }, h(RN.View, { style: { flex: 1 } }, settingsPicture(), content));
+        }
         function hint(key, body) { return h(RN.Text, { key: key, style: { color: faint, fontSize: 13, lineHeight: 18 } }, body); }
         function heading(key, body) { return h(RN.Text, { key: key, style: { color: text, fontSize: 16, fontWeight: "600" } }, body); }
-        function row(key, title, detail, onPress) {
-            if (ui) return h(ui.TableRow, { key: key, label: title, subLabel: detail || undefined, onPress: onPress });
+        function icon(key) { return glassy ? pageIcon(key) : undefined; }
+        function row(key, title, detail, onPress, opens) {
+            if (ui) return h(ui.TableRow, { key: key, label: title, subLabel: detail || undefined, onPress: onPress, icon: icon(key), arrow: glassy && opens ? true : undefined });
             return h(RN.TouchableOpacity, { key: key, onPress: onPress, disabled: !onPress, style: { paddingVertical: 12 } }, heading("t", title), detail ? hint("d", detail) : null);
         }
         function group(key, title, rows) {
-            return h.apply(null, [ui ? ui.TableRowGroup : RN.View, { key: key, title: title }].concat(rows));
+            return h.apply(null, [ui ? ui.TableRowGroup : RN.View, { key: key, title: title, style: !ui && glassy ? [groupStyle(), { paddingHorizontal: 16 }] : undefined }].concat(rows));
         }
         function toggle(key, title, detail, value, onChange) {
             var Switch = switches && switches.TableSwitchRow;
-            if (ui && Switch) return h(Switch, { key: key, label: title, subLabel: detail, value: value, onValueChange: onChange });
+            if (ui && Switch) return h(Switch, { key: key, label: title, subLabel: detail, value: value, onValueChange: onChange, icon: icon(key) });
             return row(key, title + ": " + (value ? "On" : "Off"), detail, function () { onChange(!value); });
         }
-        var dockArea = AREAS.filter(function (area) { return area[0] === "dock"; })[0];
+        function area(id) { return AREAS.filter(function (item) { return item[0] === id; })[0]; }
+        var dockArea = area("dock"), settingsArea = area("settings");
         function chip(key, title, chosen, onPress, color) {
             return h(RN.TouchableOpacity, {
                 key: key, onPress: onPress, accessibilityRole: "button", accessibilityLabel: title, accessibilityState: { selected: chosen },
@@ -2240,13 +2673,14 @@
                 h(RN.Text, { key: "title", style: { color: text, fontSize: 14, fontWeight: "600" } }, title));
         }
         function choices(key, title, items, extra) {
-            return h(RN.View, { key: key, style: { gap: 12 } }, heading("title", title),
+            // On glass the colors and strengths sit in a card like the rows do.
+            return h(RN.View, { key: key, style: glassy ? [groupStyle(), { gap: 12, padding: 16 }] : { gap: 12 } }, heading("title", title),
                 h(RN.View, { key: "items", style: { flexDirection: "row", flexWrap: "wrap", gap: 8 } }, items), extra || null);
         }
 
         if (organizing[0]) {
-            return h(Boundary || (Boundary = makeBoundary()), { key: "organizer", onFail: function (error) { note("Server organizer", error); }, fallback: group("broken", undefined, [row("sorry", "The organizer could not open", "Nothing was changed on your account")]) },
-                h(Organizer, { kit: { view: view, light: light, text: text, faint: faint, hint: hint, heading: heading, row: row, group: group }, onClose: function () { organizing[1](false); } }));
+            return pageGlass(h(Boundary || (Boundary = makeBoundary()), { key: "organizer", onFail: function (error) { note("Server organizer", error); }, fallback: group("broken", undefined, [row("sorry", "The organizer could not open", "Nothing was changed on your account")]) },
+                h(Organizer, { kit: { view: view, light: light, text: text, faint: faint, hint: hint, heading: heading, row: row, group: group }, onClose: function () { organizing[1](false); } })));
         }
 
         var lines = statusLines();
@@ -2255,6 +2689,16 @@
             try {
                 metro.common.clipboard.setString(all.join("\n"));
                 toast("Status copied");
+            } catch (e) {
+                toast("Could not copy");
+            }
+        }
+        function copySettingsInfo() {
+            var info = attempt("Settings info", settingsInfo);
+            try {
+                if (!info) throw new Error("no info");
+                metro.common.clipboard.setString(info.text);
+                toast(info.open ? "Copied. Paste it in the chat." : "Copied, but the Settings screen was not open. Open this page from Discord's Settings and try again.");
             } catch (e) {
                 toast("Could not copy");
             }
@@ -2272,7 +2716,8 @@
             else if ((hex || "") !== store.accent) pickAccent(hex || "")();
         }
 
-        return h(RN.ScrollView, { style: { flex: 1 }, contentContainerStyle: { padding: 16, paddingBottom: 72, gap: 24 }, keyboardShouldPersistTaps: "handled" },
+        return pageGlass(h(RN.ScrollView, { style: { flex: 1 }, contentContainerStyle: { padding: 16, paddingBottom: 72, gap: 24 }, keyboardShouldPersistTaps: "handled" },
+            h(ProbeAnchor || (ProbeAnchor = makeAnchor()), { key: "probe" }),
             store.safeMode ? group("safe", "Safe mode", [
                 row("why", "Discord closed while it was starting", "To be safe, Dewglass left Discord unchanged this time."),
                 row("leave", "Start Dewglass again", "If it happens again, turn off the areas below one by one", function () { setEnabled(true); redraw(); })
@@ -2280,7 +2725,11 @@
             group("main", undefined, [
                 toggle("enabled", "Dewglass", "Turn everything on or off", store.enabled && !store.safeMode, function (value) { setEnabled(value); redraw(); })
             ]),
-            h(RN.View, { key: "preview", style: { height: 144, borderRadius: RADIUS.card, overflow: "hidden", justifyContent: "flex-end", padding: 12, backgroundColor: view.ground } },
+            group("look", "Settings screen", [
+                toggle("settings", settingsArea[1], settingsArea[2], store.areas.settings !== false, change(function (value) { store.areas.settings = value; })),
+                row("info", "Copy Settings info", "Open Discord's Settings first, then come back here from there. Copies names of components, files and props. Nothing personal.", copySettingsInfo)
+            ]),
+            h(RN.View, { key: "preview", style: { height: 144, borderRadius: glassy ? RADIUS.group : RADIUS.card, overflow: "hidden", justifyContent: "flex-end", padding: 12, backgroundColor: view.ground } },
                 h(RN.Image, { key: "wall", source: { uri: wallpaper(view.wall) }, resizeMode: "stretch", style: fillStyle({ width: "100%", height: "100%" }) }),
                 h(RN.View, { key: "card", style: { borderRadius: RADIUS.control, borderWidth: hairline(), borderColor: view.edge, backgroundColor: alpha(view.body, view.opacity), paddingHorizontal: 16, paddingVertical: 12, gap: 2 } },
                     h(RN.Text, { key: "name", style: { color: view.text, fontSize: 16, fontWeight: "600" } }, preset().title),
@@ -2308,9 +2757,9 @@
             })),
             group("servers", "Servers", [
                 toggle("dock", dockArea[1], dockArea[2], store.areas.dock !== false, change(function (value) { store.areas.dock = value; })),
-                row("organize", "Organize servers into folders", "Select several at once or start from a suggestion. You review it before anything is saved.", function () { organizing[1](true); })
+                row("organize", "Organize servers into folders", "Select several at once or start from a suggestion. You review it before anything is saved.", function () { organizing[1](true); }, true)
             ]),
-            group("areas", "Areas", AREAS.filter(function (area) { return area !== dockArea; }).map(function (area) {
+            group("areas", "Areas", AREAS.filter(function (area) { return area !== dockArea && area !== settingsArea; }).map(function (area) {
                 return toggle(area[0], area[1], area[2], store.areas[area[0]] !== false, change(function (value) { store.areas[area[0]] = value; }));
             })),
             group("extras", "Extras", [
@@ -2324,7 +2773,7 @@
             group("status", "Status", lines.map(function (line, i) { return row("l" + i, line[0], line[1]); })
                 .concat(errors.map(function (line, i) { return row("e" + i, "Error", line); }), row("copy", "Copy status", versionText(), copyStatus))),
             hint("note", "Only you see this look. Server folders you apply are saved to your Discord account. Dewglass is unofficial and not made or approved by Discord.")
-        );
+        ));
     }
 
     return { onLoad: onLoad, onUnload: onUnload, settings: Settings };

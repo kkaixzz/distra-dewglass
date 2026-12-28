@@ -39,10 +39,16 @@ const P = {
     styles: "modules/user_profile/native/UserProfileSharedStyles.tsx",
     buttons: "modules/user_profile/native/UserProfileTextButtonGroup.tsx",
     badgeSheet: "modules/badges/native/CustomizeBadgesSheet.tsx",
-    badges: "modules/user_profile/hooks/useBadges.tsx"
+    badges: "modules/user_profile/hooks/useBadges.tsx",
+    settings: "modules/settings/native/renderer/SettingListRenderer.tsx",
+    settingsNav: "modules/user_settings/core/native/SettingsNavigator.tsx",
+    searchBar: "design/components/Search/native/SearchBar.native.tsx",
+    inputBox: "design/components/Input/native/InputFieldContainer.native.tsx",
+    arrow: "design/components/TableRow/native/TableRowArrow.native.tsx",
+    divider: "design/components/TableRow/native/TableRowDivider.native.tsx"
 };
 /** Every patch Dewglass makes when nothing is missing. */
-const HOOKS = 27;
+const HOOKS = 34;
 const PRESETS = ["dew", "dusk", "moss", "ember", "ink", "frost"];
 
 // ---- A very small React ----
@@ -76,8 +82,11 @@ const React = {
         return [cell.value, a => { cell.value = reduce(cell.value, a); }];
     },
     useRef(initial) { return slot(() => ({ current: initial })); },
+    createContext(value) { const context = { value }; context.Provider = { context }; return context; },
+    useContext: context => context.value,
     useEffect(effect) { slot(() => { current.root.effects.push(effect); return {}; }); }
 };
+let drawn = null;
 /** Renders function and class components until only host elements are left. */
 function mount(element) {
     const rootNode = { state: new Map(), effects: [], cleanups: [] };
@@ -86,10 +95,16 @@ function mount(element) {
         if (Array.isArray(node)) return node.map((n, i) => walk(n, at + "/" + (n && n.key || i)));
         let type = node.type;
         assert(type, "element without a type at " + at);
+        if (type.context) {
+            const was = type.context.value;
+            type.context.value = node.props.value;
+            try { return { type: "Context", key: node.key, props: { children: walk(node.props.children, at + "/c") } }; } finally { type.context.value = was; }
+        }
         if (type.type) type = type.type;
         if (typeof type === "function") {
             if (type.prototype instanceof Component) {
                 const inst = new type(node.props);
+                inst._reactInternals = drawn; // where the real React keeps what is on the screen
                 try { return walk(inst.render(), at + "/b"); } catch (e) {
                     inst.state = type.getDerivedStateFromError(e);
                     inst.componentDidCatch(e);
@@ -235,10 +250,45 @@ function makeDiscord(opt = {}) {
         React.useState(0); // the real one uses hooks too
         return h(Fragment, { children: [h("TTIView", { name: "channel_header", style: ["header", { backgroundColor: "content" }], children: "title" }), p.frame] });
     }
+    Object.assign(files, makeSettings(files, opt));
     if (opt.hubCopy) Object.assign(files[P.index], { Card, TableRowGroup: group });
     else Object.defineProperty(files[P.index], "Card", { get: () => files[P.card].Card, enumerable: true });
     const rows = { TableRow: p => h("Row", p, p.label, p.subLabel), TableRowGroup: p => h("Group", p), Stack: "Stack" };
     return { files, RowManager, rows, switches: { TableSwitchRow: p => h("SwitchRow", p, p.label) }, me: { id: "1" } };
+}
+
+/** Discord's main Settings screen, with the shapes of 354.6: one list whose rows are made by `renderItem`. */
+const SETTING_ROWS = [["PREMIUM", "Get Nitro", "route"], ["ACCOUNT", "Account", "route"], ["CLIPS", "Clips", "route"], ["SCAN_QR_CODE", "Scan QR Code", "pressable"]];
+function makeSettings(files, opt) {
+    const h = createElement, memo = type => ({ type }), opened = opt.opened = opt.opened || [], search = opt.search = opt.search || { query: "" };
+    const TableRow = p => h("TableRow", { label: p.label, onPress: p.onPress, variant: p.variant, children: [p.icon, typeof p.label === "string" ? h("Text", {}, p.label) : p.label, p.trailing, p.arrow ? h(files[P.arrow].TableRowArrow, {}) : null, p.end ? null : h(files[P.divider].TableRowDivider, {})] });
+    const RowIcon = ({ IconComponent, variant }) => h("IconBox", {}, h(IconComponent, { size: "md", color: variant === "danger" ? "red" : "grey" }));
+    const Setting = memo(p => h(TableRow, { label: p.useTitle(), arrow: p.type === "route" || p.withArrow, variant: p.variant, icon: p.IconComponent ? h(RowIcon, p) : null, start: p.start, end: p.end, onPress: p.type === "route" ? () => opened.push(p.screen.route) : p.onPress }));
+    const Result = p => h(TableRow, { label: p.title, icon: p.IconComponent ? h(RowIcon, p) : h("Spacer", {}), start: p.index === 0, end: p.index === p.total - 1, onPress: () => opened.push(p.settingData.screen.route) });
+    const renderItem = ({ item }) => item.type === "section_header" ? h("Spacer", {}, typeof item.label === "string" ? h("GroupTitle", {}, item.label) : item.label)
+        : item.type === "setting_search_result" ? h(Result, item) : h(Setting, { ...item.settingData, start: item.start, end: item.end });
+    const icon = name => () => h("Glyph", { name });
+    const setting = (id, title, type, more) => ({ type, useTitle: () => title, IconComponent: icon(id), ...(type === "route" ? { screen: { route: id } } : { onPress: () => opened.push(id) }), ...more });
+    const section = (label, rows) => [{ type: "section_header", label }, ...rows.map((row, i) => ({ type: "section_row", setting: row[0], settingData: setting(...row), start: i === 0, end: i === rows.length - 1 }))];
+    const data = [...section("Account Settings", SETTING_ROWS.filter(row => row[0] !== opt.withoutSetting)), ...section("Distra", [["DISTRA_PLUGINS", "Plugins", "pressable", { withArrow: true }]]), ...section(undefined, [["LOGOUT", "Log Out", "pressable", { variant: "danger" }]]), ...(opt.extraRows || [])];
+    const found = [0, 1].map(index => ({ type: "setting_search_result", setting: "CLIPS" + index, title: "Clips " + index, settingData: setting("CLIPS", "Clips", "route"), IconComponent: index ? undefined : icon("CLIPS"), index, total: 2 }));
+    const FlashList = p => h("List", { onScroll: p.onScroll, keyboardShouldPersistTaps: p.keyboardShouldPersistTaps, contentContainerStyle: p.contentContainerStyle, children: [h(p.ListHeaderComponent, { key: "header" }), ...p.data.map((item, i) => h("Cell", { key: String(i) }, p.renderItem({ item, index: i })))] });
+    const dismiss = () => { }, keyExtractor = item => item.setting;
+    const SettingSearchBar = () => h("View", { style: { marginTop: 16 } }, h(files[P.searchBar].SearchBar, { testID: "user_settings_search_input", size: "md", onChange: query => { search.query = query; } }));
+    return {
+        [P.settings]: { SettingsList: memo(() => null), SearchableSettingsList: memo(() => h(FlashList, { data: search.query ? found : data, renderItem, keyExtractor, onScroll: dismiss, keyboardShouldPersistTaps: "always", ListHeaderComponent: SettingSearchBar, contentContainerStyle: { paddingHorizontal: 16, paddingBottom: 50 } })) },
+        [P.settingsNav]: { default: memo(() => h("Location", { children: [h("Analytics", {}), h("View", { style: { flex: 1 }, children: h("Navigator", { id: "settings-navigator", children: [
+            h("Screen", { name: "OVERVIEW", options: () => ({ title: "Settings", headerShadowVisible: false, contentStyle: { backgroundColor: "sheet", borderTopWidth: 1 } }), listeners: {}, getComponent() { } }),
+            [h("Screen", { name: "ACCOUNT", options: () => ({ title: "Account", contentStyle: { backgroundColor: "sheet", borderTopWidth: 1 } }), getComponent() { }, initialParams: undefined })]] }) })] })) },
+        [P.searchBar]: { SearchBar: p => h(files[P.inputBox].InputFieldContainer, { round: p.round, children: [h("Magnifier", {}), h("NativeInput", { placeholder: "Search", placeholderTextColor: "dim", testID: p.testID, onChange: p.onChange }), null] }) },
+        [P.inputBox]: { InputFieldContainer: p => h("Field", { round: p.round, style: [{ flexGrow: 1 }, { backgroundColor: "input", borderWidth: 1 }, { borderRadius: p.round ? 999 : 12 }, { minHeight: 40 }], children: [h("Ring", {}), p.children] }) },
+        [P.arrow]: { TableRowArrow: () => h("Arrow", { style: { width: 8, height: 24 }, color: "grey" }) },
+        [P.divider]: { TableRowDivider: () => h("Divider", { style: { height: 1 } }) },
+        "modules/user_settings/overview/native/SettingsOverviewScreen.tsx": { default: function SettingsOverviewScreen() { return h(files[P.settings].SearchableSettingsList, {}); } },
+        "design/components/TableRow/native/TableRow.native.tsx": { TableRow }, "design/components/TableRow/native/TableRowIcon.native.tsx": { TableRowIcon: RowIcon },
+        "modules/settings/native/search/SettingSearchBar.tsx": { default: SettingSearchBar },
+        "modules/settings/native/renderer/SettingRendererUtils.tsx": { onRouteSettingOnPress() { } }
+    };
 }
 
 /** Discord's server list: stores, the one save function and the actions the dock calls. */
@@ -285,7 +335,7 @@ function boot(opt = {}) {
     const lookups = {};
     const reg = { calls: 0, setWrapperComponentProvider(p) { reg.calls++; reg.provider = p; } };
     const RN = {
-        View: "View", Text: "Text", Image: "Image", ScrollView: "ScrollView", TextInput: "TextInput", TouchableOpacity: "Touchable", processColor: c => "n" + c, StyleSheet: { hairlineWidth: 0.33 },
+        View: "View", Text: "Text", Image: "Image", ScrollView: "ScrollView", TextInput: "TextInput", TouchableOpacity: "Touchable", processColor: c => "n" + c, StyleSheet: { hairlineWidth: 0.33, flatten: s => flat(s) },
         Animated: { View: "AnimatedView", Value: class { constructor(v) { this.v = v; } setValue(v) { this.v = v; } interpolate() { return this; } }, timing: value => ({ start() { if (opt.animationFails) throw new Error("no animation"); value.animated = true; } }) },
         Dimensions: { get: () => ({ width: 390, height: 844 }) },
         StatusBar: opt.noStatusBar ? undefined : { style: "default", setBarStyle(style) { RN.StatusBar.style = style; } },
@@ -337,7 +387,8 @@ function boot(opt = {}) {
 /** Every function a patch could touch, to prove that turning off brings the originals back. */
 const originals = d => [d.files[P.bar].default.type, d.files[P.shade].default.type, d.files[P.chat].default.type, d.files[P.header].Header.type, d.files[P.card].Card, d.files[P.group].TableRowGroup, d.files[P.sheet].BottomSheet, d.RowManager.prototype.generate,
     d.files[P.screen].default.type, d.files[P.view].default.type, d.files[P.fade].ChatInputScrimGradient, d.files[P.channels].default, d.files[P.panel].default.type, d.files[P.status].default, d.files[P.profile].useUserProfileBannerBackgroundColor, d.files[P.main].default.type, d.files[P.width].default,
-    d.files[P.you].default, d.files[P.youBar].default.type, d.files[P.colors].useUserProfileColors, d.files[P.styles].default, d.files[P.styles].useUserProfileCardRadius, d.files[P.buttons].default, d.files[P.badgeSheet].default];
+    d.files[P.you].default, d.files[P.youBar].default.type, d.files[P.colors].useUserProfileColors, d.files[P.styles].default, d.files[P.styles].useUserProfileCardRadius, d.files[P.buttons].default, d.files[P.badgeSheet].default,
+    d.files[P.settings].SearchableSettingsList.type, d.files[P.settingsNav].default.type, d.files[P.searchBar].SearchBar, d.files[P.inputBox].InputFieldContainer, d.files[P.arrow].TableRowArrow, d.files[P.divider].TableRowDivider];
 const row = (env, author = "1", more = {}) => new env.discord.RowManager().generate({ rowType: 1, message: { author: { id: author } }, ...more });
 const glassIn = tree => all(tree, n => n.type === "View" && flat(n.props.style).zIndex === -1);
 const bodyOf = tree => flat(all(glassIn(tree), n => n.key === "body")[0].props.style).backgroundColor;
@@ -1212,6 +1263,169 @@ test("organizer: without Discord's server list it says so and changes nothing", 
 test("a damaged undo record is ignored", () => {
     const page = organizer(boot({ servers: makeServers(LIST), store: { version: manifest.version, folderUndo: "x" } }));
     assert(!page.find("Undo the last folder change"));
+});
+
+// ---- Glass settings ----
+const settingsScreen = env => mount(createElement(env.files[P.settings].SearchableSettingsList, {}));
+const plainSettings = opt => mount(createElement(makeDiscord(opt).files[P.settings].SearchableSettingsList, {})).tree;
+const tableRows = tree => all(tree, n => n.type === "TableRow");
+const cells = tree => all(tree, n => n.type === "Cell");
+const seen = tree => JSON.parse(JSON.stringify(tree));
+const kai = { id: "482913377120045078", username: "kai.private", globalName: "Kai Private", email: "kai@mail.test", phone: "+15550100" };
+const withMe = (opt = {}) => { const env = boot(opt); Object.assign(env.discord.me, kai); return env; };
+test("settings: every row keeps its place, name and tap", () => {
+    const opt = {}, tree = settingsScreen(withMe(opt)).tree, off = {}, plain = plainSettings(off);
+    const names = t => cells(t).map(cell => texts(cell).join());
+    assert.deepEqual(names(tree), names(plain));
+    cells(tree).forEach(cell => tableRows(cell).forEach(n => n.props.onPress())); tableRows(plain).forEach(n => n.props.onPress());
+    assert.deepEqual(opt.opened, off.opened); assert.deepEqual(opt.opened, ["PREMIUM", "ACCOUNT", "CLIPS", "SCAN_QR_CODE", "DISTRA_PLUGINS", "LOGOUT"]);
+    const list = all(tree, n => n.type === "List")[0], was = all(plain, n => n.type === "List")[0];
+    assert.deepEqual([list.props.contentContainerStyle, list.props.keyboardShouldPersistTaps, typeof list.props.onScroll], [was.props.contentContainerStyle, "always", "function"], "scrolling as before");
+});
+test("settings: groups are frosted cards with one corner, one picture lies behind, and nothing is blurred", () => {
+    const tree = settingsScreen(withMe()).tree, frames = cells(tree).map(cell => cell.props.children).filter(n => n && n.type === "View").map(n => n.props.style);
+    assert.equal(frames.length, 6);
+    assert.deepEqual(frames.map(s => [s.borderTopLeftRadius, s.borderBottomLeftRadius]), [[24, 0], [0, 0], [0, 0], [0, 24], [24, 24], [24, 24]]);
+    frames.forEach((s, i) => { assert(s.backgroundColor.length === 9 && s.borderLeftWidth === 0.33 && s.height === undefined); assert.equal(s.borderTopWidth, [0.33, 0, 0, 0, 0.33, 0.33][i]); });
+    const glow = all(tree, n => n.key === "dewglass-glow"); assert.equal(glow.length, 1); assert.equal(glow[0].props.pointerEvents, "none");
+    const pic = readPng(pictures(glow[0])[0].props.source.uri); assert(pic.at(0, 0)[3] < 5, "no line below the header"); assert.equal(pic.at(0, pic.height - 1)[3], 255);
+    assert.equal(all(tree, n => n.type === "NativeBlur").length, 0);
+});
+test("settings: icons sit on small tiles in a few shades, Log Out keeps its warning color", () => {
+    const tree = settingsScreen(withMe()).tree, glyphs = all(tree, n => n.type === "Glyph"); assert.equal(glyphs.length, 6);
+    const tiles = all(tree, n => n.type === "View" && flat(n.props.style).width === 32).map(n => n.props.style.backgroundColor); assert.equal(tiles.length, 6); assert(new Set(tiles).size <= 4);
+    const colors = []; const discord = makeDiscord(); const list = discord.files[P.settings].SearchableSettingsList, draw = list.type;
+    list.type = () => { const el = draw(); el.props.data.forEach(item => { if (item.settingData) item.settingData.IconComponent = p => { colors.push(p.color); return null; }; }); return el; };
+    settingsScreen(boot({ discord })); assert.equal(colors[colors.length - 1], "red"); assert(/^#/.test(colors[0]));
+});
+test("settings: the profile card shows names and picture, and a tap is Discord's own Account tap", () => {
+    const opt = {}, env = withMe(opt); env.discord.me.getAvatarSource = () => ({ uri: "avatar" });
+    const tree = settingsScreen(env).tree, card = all(tree, n => n.key === "profile")[0];
+    assert.deepEqual(texts(card), ["Kai Private", "kai.private"]); assert(pictures(card).some(n => n.props.source.uri === "avatar"));
+    tableRows(card)[0].props.onPress(); assert.deepEqual(opt.opened, ["ACCOUNT"]); assert.equal(all(card, n => n.type === "Arrow").length, 1);
+    env.discord.me.getAvatarSource = () => { throw new Error("no picture"); }; assert(texts(settingsScreen(env).tree).includes("K"), "a letter in place of a picture");
+    assert.equal(all(settingsScreen(withMe({ withoutSetting: "ACCOUNT" })).tree, n => n.key === "profile").length, 0, "no Account row, no card");
+});
+test("settings: the switch is on by default, and off is exactly Discord's own screen, at once", () => {
+    const old = { preset: "moss", areas: { sheets: false } }, env = boot({ store: old }), page = settingsScreen(env); assert.equal(old.areas.settings, true); assert(all(page.tree, n => n.key === "dewglass-glow").length);
+    env.press("Glass settings", false); page.render(); assert.deepEqual(seen(page.tree), seen(plainSettings()));
+    env.press("Glass settings", true); page.render(); assert(all(page.tree, n => n.key === "dewglass-glow").length);
+    env.press("Glass settings", false); const next = boot({ store: old }); assert.deepEqual(seen(settingsScreen(next).tree), seen(plainSettings()), "stays off after a restart");
+    env.plugin.onUnload(); const on = boot({ store: { areas: { settings: true } } }), live = settingsScreen(on); on.plugin.onUnload(); live.render(); assert.deepEqual(seen(live.tree), seen(plainSettings()), "also after turning the plugin off");
+});
+test("settings: the switch leaves the preset colors to Colors", () => {
+    const env = boot({ store: { preset: "dusk" } }), before = JSON.stringify(env.theme()), applied = env.state.applied;
+    env.press("Glass settings", false); env.time.tick(500); assert.equal(JSON.stringify(env.theme()), before); assert.equal(env.state.applied, applied); assert.equal(env.store.areas.colors, true);
+});
+test("settings: without Colors the glass only stays when it fits Discord's own light or dark setting", () => {
+    const glow = (preset, discordTheme) => all(settingsScreen(boot({ discordTheme, store: { preset, areas: { colors: false } } })).tree, n => n.key === "dewglass-glow").length;
+    assert.deepEqual([glow("dusk", "light"), glow("dusk", "darker"), glow("frost", "darker"), glow("frost", "light")], [0, 1, 0, 1]);
+});
+test("settings: search is a pill with a readable placeholder, keeps typing, and results open the right page", () => {
+    const opt = { search: { query: "" } }, env = withMe(opt), page = settingsScreen(env), field = () => all(page.tree, n => n.type === "Field")[0], input = () => all(page.tree, n => n.type === "NativeInput")[0];
+    assert.equal(field().props.round, true); assert.equal(flat(field().props.style).borderRadius, 999); assert.equal(input().props.placeholderTextColor, "#aab5c6"); assert.equal(input().props.placeholder, "Search");
+    const type = () => env.files[P.settings].SearchableSettingsList.type().props.list; const Header = el => mountHeader(env, el); assert.equal(Header(type()), Header(type()), "the field is not made again while typing");
+    input().props.onChange("cl"); page.render(); const rows = cells(page.tree); assert.equal(rows.length, 2); assert.equal(flat(rows[0].props.children.props.style).borderTopLeftRadius, 24); assert.equal(flat(rows[1].props.children.props.style).borderBottomLeftRadius, 24);
+    tableRows(rows[1])[0].props.onPress(); assert.deepEqual(opt.opened, ["CLIPS"]);
+    const other = mount(createElement(env.files[P.searchBar].SearchBar, { testID: "gif_search" })).tree; assert.equal(other.props.round, undefined); assert.equal(flat(other.props.style).backgroundColor, "input");
+});
+/** The component on top of the list, as the list gets it. */
+function mountHeader(env, list) {
+    let Header; const spy = cloneElement(list, {}); spy.type = p => { Header = p.ListHeaderComponent; return null; };
+    const Screen = env.files[P.settings].SearchableSettingsList.type().type; mount(createElement(Screen, { list: spy })); return Header;
+}
+test("settings: only the line below the word Settings goes, other pages keep theirs", () => {
+    const env = boot(), screens = () => all(env.files[P.settingsNav].default.type(), n => n.type === "Screen"), line = i => { const o = screens()[i].props.options({}); return [o.title, flat(o.contentStyle).borderTopWidth, flat(o.contentStyle).backgroundColor]; };
+    assert.deepEqual([line(0), line(1)], [["Settings", 0, "sheet"], ["Account", 1, "sheet"]]); const open = screens()[0].props.options;
+    env.press("Glass settings", false); assert.deepEqual(line(0), ["Settings", 1, "sheet"]); assert.equal(open({}).contentStyle.borderTopWidth, 1, "also a page that is already open");
+});
+test("settings: arrows, dividers and boxes in other places are not touched", () => {
+    const env = boot(), tree = settingsScreen(env).tree; assert.equal(flat(all(tree, n => n.type === "Arrow")[0].props.style).transform[0].scale, 0.8); assert.equal(flat(all(tree, n => n.type === "Divider")[0].props.style).opacity, 0.5);
+    assert.deepEqual(env.files[P.arrow].TableRowArrow().props.style, { width: 8, height: 24 }); assert.deepEqual(env.files[P.divider].TableRowDivider().props.style, { height: 1 });
+    assert.equal(flat(env.files[P.inputBox].InputFieldContainer({ children: null }).props.style).backgroundColor, "input"); assert.equal(flat(all(env.files[P.group].TableRowGroup({ children: "x" }), n => "accessibilityLabel" in n.props)[0].props.style).backgroundColor, undefined);
+});
+test("settings: text and icons are readable in every preset, at every strength, tint and accent", () => {
+    let worst = [99], icon = [99];
+    for (const preset of PRESETS) for (const more of [{}, { strength: 0 }, { strength: 100 }, { tint: "#ff9dbf" }, { accent: "#ffd25e" }]) {
+        const env = boot({ store: { preset, ...more } }); Object.assign(env.discord.me, kai); const tree = settingsScreen(env).tree, light = preset === "frost";
+        const pic = readPng(pictures(all(tree, n => n.key === "dewglass-glow")[0])[0].props.source.uri), under = rgb(env.theme().semantic.MOBILE_ACTIONSHEET_BACKGROUND);
+        const frame = cells(tree)[1].props.children.props.style.backgroundColor, inks = [...new Set(all(tree, n => n.type === "Text" && n.props.style && n.props.allowFontScaling !== false).map(n => flat(n.props.style).color))].concat(light ? "#10192a" : "#f4f7fb");
+        for (let y = 0; y < pic.height; y += 6) for (let x = 0; x < pic.width; x += 5) {
+            const p = pic.at(x, y), wall = under.map((v, i) => v + (p[i] - v) * p[3] / 255), glass = cover(wall, frame), row = cover(glass, env.theme().semantic.CARD_MUTED_BG);
+            inks.forEach(ink => [wall, glass, row].forEach(back => { const value = ratio(rgb(ink), back); if (value < worst[0]) worst = [value, preset + " " + ink]; }));
+        }
+        all(tree, n => n.type === "View" && flat(n.props.style).width === 32).forEach(n => { icon.tiles = (icon.tiles || 0) + 1; });
+        const colors = [], discord = makeDiscord(), list = discord.files[P.settings].SearchableSettingsList, draw = list.type;
+        list.type = () => { const el = draw(); el.props.data.forEach(item => { if (item.settingData) item.settingData.IconComponent = p => createElement("Glyph", { color: p.color }); }); return el; };
+        all(settingsScreen(boot({ discord, store: { preset, ...more } })).tree, n => n.type === "View" && flat(n.props.style).width === 32).forEach(n => { const color = n.props.children.props.color; if (color === "red") return; const value = ratio(rgb(color), rgb(n.props.style.backgroundColor)); if (value < icon[0]) icon = [value, preset]; });
+    }
+    console.log("     lowest contrast in settings " + worst[0].toFixed(2) + " (" + worst[1] + "), icons " + icon[0].toFixed(2) + " (" + icon[1] + ")");
+    assert(worst[0] >= 4.5, "text " + worst); assert(icon[0] >= 4.5, "icons " + icon);
+});
+test("settings: larger text can grow, and nothing moves, so Reduce Motion has nothing to stop", () => {
+    const env = withMe(), trees = [settingsScreen(env).tree, env.settings().tree];
+    trees.forEach(tree => {
+        all(tree, n => n.type === "Text" && n.props.allowFontScaling === false).forEach(n => assert.equal(texts(n)[0].length, 1, "only the letter in the round picture"));
+        all(tree, n => n.type === "View" && typeof flat(n.props.style).height === "number" && texts(n).length && n.key !== "face" && n.key !== "preview").forEach(n => assert.fail("fixed height around text: " + texts(n)));
+        assert.equal(all(tree, n => /^Animated/.test(n.type)).length, 0);
+    });
+});
+test("settings: drawing again reuses frames and rows, until the look changes", () => {
+    const env = boot(), item = { type: "section_row", setting: "CLIPS", start: true, end: false, settingData: { type: "route", IconComponent: () => null } }; let got = [];
+    const render = info => { got.push(info.item); return createElement("Row", {}); }, Screen = env.files[P.settings].SearchableSettingsList.type().type; let row;
+    const draw = () => mount(createElement(Screen, { list: createElement(p => { row = p.renderItem; return null; }, { renderItem: render, data: [item] }) }));
+    draw(); const first = row, frame = first({ item }).props.style; draw(); assert.equal(row, first); assert.equal(first({ item }).props.style, frame); assert.equal(got[0], got[1]); assert.notEqual(got[0], item); assert.equal(item.settingData.IconComponent(), null, "Discord's own data is not changed");
+    env.press("Ember"); draw(); assert.notEqual(row, first); assert.notEqual(row({ item }).props.style, frame);
+});
+test("settings: missing, new or broken parts leave Discord's screen working", () => {
+    [P.settingsNav, P.searchBar, P.inputBox, P.arrow, P.divider].forEach(file => { const discord = makeDiscord(), keep = discord.files[file], env = boot({ discord, missing: [file] }); discord.files[file] = keep; assert.equal(tableRows(settingsScreen(env).tree).length, 7, file); });
+    const discord = makeDiscord(); discord.files[P.settings].SearchableSettingsList.type = () => createElement("NewList", {}); discord.files[P.settingsNav].default.type = () => null; discord.files[P.arrow].TableRowArrow = () => null; discord.files[P.divider].TableRowDivider = () => null;
+    discord.files[P.inputBox].InputFieldContainer = () => null; const env = boot({ discord }); assert.equal(settingsScreen(env).tree.type, "NewList"); assert.equal(env.files[P.settingsNav].default.type(), null); assert(!("Error" in env.status()));
+    const opt = { extraRows: [{ type: "section_row", setting: "NEW", settingData: { type: "hologram", useTitle: () => "New thing" }, start: true, end: true }, { type: "mystery", setting: "X", settingData: { useTitle: () => "Odd" } }] }, extra = cells(settingsScreen(boot(opt)).tree).slice(-2);
+    assert.deepEqual(extra.map(cell => cell.props.children.type), ["TableRow", "TableRow"], "kinds of rows it does not know get no frame");
+    const noText = boot(); noText.discord.me = null; assert.equal(tableRows(settingsScreen(noText).tree).length, 7);
+});
+test("settings: a crash in the glass brings back Discord's list and switches the glass off until the next start", () => {
+    const env = boot(), View = env.RN.View, page = settingsScreen(env); let broken = true;
+    env.press("Ember"); env.RN.View = () => { if (broken) throw new Error("glass broke"); return null; };
+    page.render(); env.RN.View = View; broken = false; assert.deepEqual(seen(page.tree), seen(plainSettings())); page.render(); assert.deepEqual(seen(page.tree), seen(plainSettings())); assert(env.status().Error.includes("glass broke"));
+});
+test("settings page: glow, cards and icon tiles with the switch on, the old plain page with it off", () => {
+    const env = boot(), tree = env.settings().tree, glow = t => all(t, n => n.key === "dewglass-glow").length; assert.equal(glow(tree), 1);
+    const find = (t, label) => all(t, n => typeof n.type === "string" && n.props.label === label); assert.equal(find(tree, "Glass settings").length, 1); assert.equal(find(tree, "Copy Settings info").length, 1); assert.equal(find(tree, "Organize servers into folders")[0].props.arrow, true);
+    assert.equal(all(tree, n => n.key === "presets")[0].props.style[0].borderRadius, 24); env.press("Glass settings", false); const plain = env.settings().tree; assert.equal(glow(plain), 0); assert.equal(find(plain, "Organize servers into folders")[0].props.arrow, undefined);
+    assert.equal(find(plain, "Glass settings").length, 1, "can be turned on again"); assert.deepEqual(all(plain, n => n.key === "presets")[0].props.style, { gap: 12 });
+    const icons = makeDiscord(); icons.files["design/components/Icon/native/redesign/generated/SettingsIcon.tsx"] = { SettingsIcon: p => createElement("Gear", p) }; const toggle = find(boot({ discord: icons }).settings().tree, "Glass settings")[0]; assert.equal(flat(toggle.props.icon.props.style).width, 32);
+    const own = makeDiscord(); own.rows.TableRowGroup = own.files[P.group].TableRowGroup; Object.defineProperty(own.rows, "TableRowGroup", { get: () => own.files[P.group].TableRowGroup }); const boxes = all(boot({ discord: own }).settings().tree, n => "accessibilityRole" in n.props && "accessibilityLabel" in n.props && Array.isArray(n.props.style)); assert(boxes.length > 4 && boxes.every(n => flat(n.props.style).borderRadius === 24 && flat(n.props.style).backgroundColor.length === 9));
+    assert(texts(boot({ noSettingsUi: true }).settings().tree).includes("Glass settings: On"));
+});
+
+// ---- Copy Settings info ----
+/** What React keeps for a drawn screen: linked nodes with the real props, personal ones included. */
+function fiberTree(node, parent = null) {
+    const fiber = { type: node[0], elementType: node[0], memoizedProps: node[1], return: parent, child: null, sibling: null }; let last = null;
+    node.slice(2).forEach(kid => { const next = fiberTree(kid, fiber); if (last) last.sibling = next; else fiber.child = next; last = next; }); return fiber;
+}
+function openSettings(env, screen) {
+    const f = env.files, secret = { label: "Secret label", onPress() { }, icon: null, "482913377120045078": 1, "kai.private": 2, "Kai Private": 3, "a message from a friend": 4, value: "mfa.SeCrEt" };
+    const list = [f[P.settings].SearchableSettingsList.type, { node: "Secret node" }, [function FlashList() { }, { data: ["Secret item"], renderItem() { } }, [f["modules/settings/native/search/SettingSearchBar.tsx"].default, {}, [f[P.searchBar].SearchBar, { testID: "user_settings_search_input", defaultValue: "Secret search" }]],
+        [f["design/components/TableRow/native/TableRow.native.tsx"].TableRow, secret, [f[P.arrow].TableRowArrow, {}], ["RCTText", { children: "Kai Private" }]], [f["design/components/TableRow/native/TableRow.native.tsx"].TableRow, secret]]];
+    const root = fiberTree([null, null, [function AppRoot() { }, { user: kai }, [f[P.settingsNav].default.type, { route: "Secret route" }, screen ? [screen, {}, list] : [function Empty() { }, {}], [function PluginPage() { }, {}]]]]); root.stateNode = { current: root };
+    let deep = root; while (deep.child) deep = deep.child; return deep;
+}
+const infoOf = env => { env.press("Copy Settings info"); return env.copied[env.copied.length - 1]; };
+test("info: names the real parts of the open screen, and nothing personal", () => {
+    const env = withMe(); settingsScreen(env); drawn = openSettings(env, env.files["modules/user_settings/overview/native/SettingsOverviewScreen.tsx"].default); let text; try { text = infoOf(env); } finally { drawn = null; }
+    for (const part of ["Screen: default in modules/user_settings/overview/native/SettingsOverviewScreen.tsx", "List: ", "Header: ", "Search: ", "Row: TableRow in design/components/TableRow/native/TableRow.native.tsx", "Row group: ", "Section title: ", "Icon: ", "Arrow: ", "Account tap: onRouteSettingOnPress", "Drawn screen", "FlashList", "props label onPress icon", "Settings list: hooked"]) assert(text.includes(part), part + "\n" + text);
+    assert(/Row: TableRow[^\n]*\n[^\n]*drawn 2/.test(text), text); assert(/inside [^\n]*AppRoot/.test(text));
+    for (const secret of [...Object.values(kai), "Secret", "SeCrEt", "friend", "482913"]) assert(!text.toLowerCase().includes(String(secret).toLowerCase()), "leaks " + secret);
+    assert.equal(env.toasts[env.toasts.length - 1], "Copied. Paste it in the chat.");
+});
+test("info: finds a screen that has another file, says so when Settings is closed, and never throws", () => {
+    const moved = withMe(); drawn = openSettings(moved, function OtherOverview() { }); try { assert(infoOf(moved).includes("Drawn screen")); } finally { drawn = null; }
+    const closed = withMe(); drawn = openSettings(closed, null); try { assert(infoOf(closed).includes("was not open")); } finally { drawn = null; } assert(closed.toasts[0].includes("not open"));
+    assert(infoOf(withMe()).includes("could not be read")); assert(infoOf(boot({ missing: Object.values(P) })).includes("file not found")); assert(infoOf(boot({ finderFails: true })).includes("file not found")); assert(infoOf(boot({ noDistra: true })).includes("Unknown version"));
+    const off = withMe({ store: { enabled: false } }); assert(infoOf(off).includes("Settings info"), "also with Dewglass off");
 });
 
 (async () => {

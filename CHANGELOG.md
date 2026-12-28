@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.4.0
+
+First stage of glass Settings. Your settings are kept.
+
+- **Glass settings:** Discord's Settings get frosted cards with large corners, small tinted icon tiles, softer arrows and dividers, smaller section titles, a round search field and the glow of your preset. The line below the word Settings is gone. Every row is still Discord's own, with the same name, place and tap
+- **Profile card:** your picture, display name and username at the top. It is Discord's own Account row with another title, so it opens the same page
+- **The page of Dewglass** has the same look
+- **One switch:** "Glass settings" is on by default. Off brings back Discord's normal look and leaves your preset colors alone
+- **Copy Settings info:** a button that copies which components the Settings screen really uses on your phone. Names of components, files and props only, nothing personal
+- There is no blur on the rows and nothing moves by itself. If something is missing or crashes, Discord's own screen stays or comes back
+- Not done yet: the glow behind the header bar itself, and the pages behind the rows
+
+Tested in a simulated Discord only. 2.4.0 is not confirmed on a real iPhone yet.
+
 ## 2.3.0
 
 Folders without the dock, a new profile page and custom badges. Your settings are kept.

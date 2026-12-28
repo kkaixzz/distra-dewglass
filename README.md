@@ -4,7 +4,7 @@ Gives Discord on your iPhone a clean glass look: floating glass bars, calm wallp
 
 **Only you see the look.** Your messages are not changed, and nothing on your Discord account is, with one exception you start yourself: server folders you make in the organizer and then apply.
 
-> **Version 2.3.0 has not been tried on a real iPhone yet.** It passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
+> **Version 2.4.0 has not been tried on a real iPhone yet.** It passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
 
 ## Install
 
@@ -39,6 +39,7 @@ Opening the address in a browser shows an error. That is normal: it is a folder,
 | Chat wallpaper | One soft gradient behind the header, the messages and the chat input |
 | Server and channel lists | The same soft glow behind your lists, at half strength so names stay readable |
 | Tint my messages | A light tint and a colored line on messages you sent |
+| Settings | Frosted cards, small tinted icon tiles, a profile card, a round search field and a soft glow, in Discord's Settings and on the page of Dewglass |
 | Launch screen | About a second when Discord starts. It never blocks touches |
 
 Each area has its own switch. There are six presets (Dew, Dusk, Moss, Ember, Ink and the light Frost), and you can set the glass strength, the tint and the accent color.
@@ -48,6 +49,18 @@ Each area has its own switch. There are six presets (Dew, Dusk, Moss, Ember, Ink
 Swipe the row sideways, tap to open, hold a server or folder for its menu. It shows mentions, unread servers and active voice chats. If you prefer the icons down the left side, turn off **Show the server dock** under **Servers**: the list goes back at once. Your folders are not touched, and the organizer below works with the dock on or off.
 
 If something it needs is missing, or it crashes, Discord's own list stays or comes back by itself. It also steps aside on iPad and while the **Server Drawer** plugin is on, because both use the same place. To drag servers into another order, turn the dock off for a moment.
+
+## Glass settings
+
+Discord's Settings and the page of Dewglass get the same look: the glow of your preset, cards with large round corners, small icon tiles in a few related shades, softer arrows and dividers, and a round search field. A card with your picture and names sits at the top and opens **Account**.
+
+Every row is still Discord's own, with its own name, place and tap. Search, scrolling, Log Out and swiping to close are Discord's as well. There is no blur on the rows and nothing moves by itself.
+
+The **Glass settings** switch brings back Discord's normal look. Your preset colors stay, because those belong to **Colors**. With Colors off, the glass only shows when the preset fits Discord's own light or dark setting, so text stays readable. If the list crashes, Discord's own list comes back by itself.
+
+**Not done yet:** the bar with the X and the word Settings keeps one solid color. The glow starts right below it, without a line in between. The pages behind the rows keep Discord's own background.
+
+**Copy Settings info** helps to check this on your phone. Open Discord's Settings, go to the settings of Dewglass from there and tap it. It copies the names of components, files and props, plus the Discord and Distra version. It does not copy messages, names of people, IDs or login data, and it sends nothing.
 
 ## Organize servers into folders
 
@@ -104,6 +117,7 @@ The **Status** section in the settings lists every area, whether it was hooked, 
 - Whether the launch screen appears at the right moment
 - The server dock: its exact place above the bar, swiping it, and the space it leaves below your lists
 - The organizer, with a real account and a long server list
+- Glass settings: how smoothly the list scrolls, large text sizes, and whether the glow meets the header without a visible edge
 - The see-through chat header, the fade behind the chat input and the glow behind the lists, which are new in 2.1.0
 - The server list, if Discord has given you its test with a home drawer. That version paints its own flat color
 - Whether each patch reaches every screen that uses the component
@@ -113,7 +127,7 @@ The **Status** section in the settings lists every area, whether it was hooked, 
 
 This is an unofficial plugin. It is not made or approved by Discord, Distra or Apple. **Modified Discord clients are against Discord's Terms of Service**, so use it at your own risk.
 
-The plugin itself makes no network requests. When you apply folders, Discord saves them the way it always does. It does not track you and does not read your login token. It reads your own user ID on the device, to know which messages and servers are yours. All of the code is readable in [`index.js`](index.js).
+The plugin itself makes no network requests. When you apply folders, Discord saves them the way it always does. It does not track you and does not read your login token. It reads your own user ID on the device, to know which messages and servers are yours, and your own name and picture, to show them at the top of Settings. All of the code is readable in [`index.js`](index.js).
 
 ## Tests
 
@@ -121,6 +135,6 @@ The plugin itself makes no network requests. When you apply folders, Discord sav
 node tests/test.js
 ```
 
-They run the plugin in a simulated Discord and cover missing and broken modules, turning off, reset, safe mode, the launch screen, updates while Discord is open, reuse of glass while scrolling, the wallpaper behind chats and lists, the clock and battery, the server dock, the organizer, settings, and text contrast for every preset.
+They run the plugin in a simulated Discord and cover missing and broken modules, turning off, reset, safe mode, the launch screen, updates while Discord is open, reuse of glass while scrolling, the wallpaper behind chats and lists, the clock and battery, the server dock, the organizer, the Settings screen, what Copy Settings info leaves out, settings, and text contrast for every preset.
 
 [Changelog](CHANGELOG.md)
