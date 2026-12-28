@@ -4,7 +4,7 @@ Gives Discord on your iPhone a clean glass look: floating glass bars, calm wallp
 
 **Only you see the look.** Your messages are not changed, and nothing on your Discord account is, with one exception you start yourself: server folders you make in the organizer and then apply.
 
-> **Version 2.2.0 has not been tried on a real iPhone yet.** The server dock and the organizer are new, and pass checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
+> **Version 2.2.1 has not been tried on a real iPhone yet.** It fixes what a screenshot of 2.2.0 on an iPhone showed, and passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
 
 ## Install
 
@@ -26,7 +26,7 @@ Opening the address in a browser shows an error. That is normal: it is a folder,
 
 | Area | What you get |
 | --- | --- |
-| Server dock | Your servers, folders and direct messages in a glass row above the bar at the bottom, so channel names get the full width |
+| Server dock | Your servers, folders and direct messages on a frosted panel above the bar at the bottom, so channel names get the full width |
 | Floating bar | The bar at the bottom of the main screen becomes a glass pill |
 | Chat input | The box you type in becomes floating glass |
 | Headers | A solid background in the color of the preset, with a hairline below. The header of a chat is see-through and has no line |

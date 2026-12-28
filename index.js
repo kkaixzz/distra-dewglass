@@ -20,7 +20,7 @@
     //   - One hairline edge and one soft sheen per surface. No shadows under see-through layers.
     //   - Corners come from RADIUS and nowhere else.
 
-    var VERSION = "2.2.0";
+    var VERSION = "2.2.1";
     var THEME_ID = "dewglass";
     /** The id Distra gives a theme that a plugin applies. */
     var OUR_THEME = "plugin:" + THEME_ID;
@@ -422,6 +422,21 @@
         return (sheenPicture = png(1, 48, true, raw));
     }
 
+    /** One end of the server dock, `width` by `height`: the panel's own color, solid at the edge and clear further in. */
+    function dockEnd(right, width, height, sheenHeight) {
+        var body = toRgb(look.body), raw = [];
+        for (var y = 0; y < height; y++) {
+            raw.push(0);
+            var left = clamp(1 - (y + 0.5) / sheenHeight, 0, 1), light = look.sheen * left * left;
+            for (var x = 0; x < width; x++) {
+                var step = ((right ? x : width - 1 - x) + 0.5) / width;
+                for (var i = 0; i < 3; i++) raw.push(Math.round(body[i] + (255 - body[i]) * light));
+                raw.push(Math.round(255 * step * step * (3 - 2 * step)));
+            }
+        }
+        return png(width, height, true, raw);
+    }
+
     // ------------------------------------------------------------------
     // Layer 1: Distra's theme engine
 
@@ -641,7 +656,8 @@
         var shape = { borderTopLeftRadius: props.radius, borderTopRightRadius: props.radius, borderBottomLeftRadius: bottom, borderBottomRightRadius: bottom };
         var outer = fillStyle(shape);
         outer.overflow = "hidden";
-        outer.zIndex = -1;
+        // Below what the bar itself holds. A place that draws its glass first needs no negative layer.
+        outer.zIndex = props.inOrder ? 0 : -1;
         var edge = fillStyle(shape);
         edge.borderWidth = hairline();
         edge.borderColor = look.edge;
@@ -659,7 +675,7 @@
     /** One shared element per place, so React does not draw the glass again when Discord redraws around it. */
     function glass(radius, sheenHeight, extra) {
         var blur = blurOn();
-        return perLook("glass" + radius + (extra ? "sheet" : "") + blur, function () {
+        return perLook("glass" + radius + JSON.stringify(extra || {}) + blur, function () {
             var props = { key: "dewglass", radius: radius, sheen: sheenHeight, blur: blur };
             for (var key in extra) props[key] = extra[key];
             return h(Glass, props);
@@ -1003,7 +1019,7 @@
             var parts = element && element.props && element.props.children, clone = ReactLib().cloneElement;
             if (!dockShown() || !Array.isArray(parts) || parts.length !== 3 || !parts[0]) return undefined;
             // The list goes on below the glass. Only its end moves up, so the last row can be reached.
-            var room = DOCK_HEIGHT + DOCK_GAP;
+            var room = DOCK_HEIGHT + DOCK_GAP + DOCK_CLEAR;
             var list = replaceFirst(parts[2], function (props) { return typeof props.insetEnd === "number"; }, function (found) {
                 var end = found.props.scrollIndicatorInsetBottom;
                 return clone(found, { insetEnd: found.props.insetEnd + room, scrollIndicatorInsetBottom: typeof end === "number" ? end + room : end });
@@ -1092,7 +1108,13 @@
     var ME = "@me";
     /** Width of Discord's column of server icons. */
     var RAIL = 72;
-    var TILE = 48, DOCK_PAD = 12, DOCK_HEIGHT = TILE + 2 * DOCK_PAD, DOCK_GAP = 12;
+    var READ_WIDTH = 64;
+    var TILE = 48, DOCK_PAD = 12, DOCK_HEIGHT = TILE + 2 * DOCK_PAD, DOCK_GAP = 12, DOCK_SIDE = 16;
+    var DOCK_SHEEN = Math.round(DOCK_HEIGHT * 0.7);
+    /** Frosted: what scrolls behind the dock is only a hint of color, also where Discord's blur does nothing. */
+    var DOCK_FROST = 0.98;
+    /** Space between the last row of a list and the dock. */
+    var DOCK_CLEAR = 8;
     var UNREAD_RED = "#d22d39", VOICE_GREEN = "#3fbf72";
     var dock = { parts: null, missing: "", failed: false, shown: false, state: "Not used", listeners: [] };
 
@@ -1370,9 +1392,9 @@
         var quiet = alpha(look.line, 0.1), readAll = globalThis.__readAllPress;
         var items = [
             // The Read All plugin shares its button this way, for docks like this one.
-            typeof readAll === "function" ? tile("read", "Read All", { width: 40, onPress: tap(function () { globalThis.__readAllPress(); }), onLongPress: tap(function () { (globalThis.__readAllLongPress || globalThis.__readAllPress)(); }) },
-                h(RN.View, { key: "all", style: { width: 40, height: TILE, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: quiet } },
-                    h(RN.Text, { allowFontScaling: false, numberOfLines: 2, style: { color: look.text, fontSize: 11, lineHeight: 14, fontWeight: "600", textAlign: "center" } }, "Read all"))) : null,
+            typeof readAll === "function" ? tile("read", "Read All", { width: READ_WIDTH, onPress: tap(function () { globalThis.__readAllPress(); }), onLongPress: tap(function () { (globalThis.__readAllLongPress || globalThis.__readAllPress)(); }) },
+                h(RN.View, { key: "all", style: { width: READ_WIDTH, height: TILE, borderRadius: 16, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", backgroundColor: quiet } },
+                    h(RN.Text, { allowFontScaling: false, numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.7, style: { color: look.text, fontSize: 12, lineHeight: 16, fontWeight: "600", textAlign: "center" } }, "Read all"))) : null,
             tile("dms", "Direct messages", { selected: selected === ME, mark: { unread: unreadDms }, onPress: tap(function () { parts.open(ME); }) },
                 square("icon", selected === ME ? look.button : quiet, glyph(parts.ChatIcon, "DM", selected === ME ? "#ffffff" : look.text))),
             h(RN.View, { key: "line", style: { width: hairline() * 2, height: 28, borderRadius: 1, backgroundColor: alpha(look.line, 0.25) } })
@@ -1382,12 +1404,23 @@
             return h(ServerTile, { key: id, id: id, selected: id === selected, onLayout: place(id) });
         }), parts.add ? tile("add", "Add a server", { onPress: tap(function () { parts.add.openCreateGuildModal(); }) }, square("icon", quiet, glyph(parts.PlusIcon, "+", look.text))) : null);
         var list = h(RN.ScrollView, {
-            ref: scroller, horizontal: true, showsHorizontalScrollIndicator: false, scrollsToTop: false, style: { flex: 1 },
-            contentContainerStyle: { alignItems: "center", gap: 10, paddingHorizontal: DOCK_PAD }
+            key: "list", ref: scroller, horizontal: true, showsHorizontalScrollIndicator: false, scrollsToTop: false, style: { flex: 1 },
+            contentContainerStyle: { alignItems: "center", gap: 10, paddingHorizontal: DOCK_SIDE }
         }, items);
-        return h(RN.View, { style: { position: "absolute", left: margin, right: margin, bottom: bottom, height: DOCK_HEIGHT } },
-            h(RN.View, { key: "row", style: { flex: 1, borderRadius: RADIUS.sheet, overflow: "hidden" } }, parts.gesture ? h(parts.Detector, { gesture: parts.gesture }, list) : list),
-            glass(RADIUS.sheet, "70%"));
+        function end(right) {
+            return perLook("dockEnd" + right, function () {
+                var place = { position: "absolute", top: 0, bottom: 0, width: DOCK_SIDE };
+                place[right ? "right" : "left"] = 0;
+                return h(RN.View, { key: right ? "right" : "left", pointerEvents: "none", style: place },
+                    h(RN.Image, { source: { uri: dockEnd(right, DOCK_SIDE, DOCK_HEIGHT, DOCK_SHEEN) }, resizeMode: "stretch", style: { width: DOCK_SIDE, height: DOCK_HEIGHT } }));
+            });
+        }
+        // A layer of its own, with the glass drawn first. Without a zIndex here iOS sorts the glass among the
+        // views around the dock, and it ends up behind the channel list, where nobody can see it.
+        return h(RN.View, { collapsable: false, style: { position: "absolute", left: margin, right: margin, bottom: bottom, height: DOCK_HEIGHT, zIndex: 1 } },
+            glass(RADIUS.sheet, DOCK_SHEEN, { inOrder: true, minOpacity: DOCK_FROST }),
+            h(RN.View, { key: "row", style: { flex: 1, borderRadius: RADIUS.sheet, overflow: "hidden" } },
+                parts.gesture ? h(parts.Detector, { key: "list", gesture: parts.gesture }, list) : list, end(false), end(true)));
     }
 
     // ------------------------------------------------------------------

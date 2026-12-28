@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.1
+
+Fixes for what a screenshot of 2.2.0 on an iPhone showed. Your settings are kept.
+
+- **The server dock has its frosted panel.** The glass was there, but iOS drew it behind the channel list. It is now one panel in the color of your preset, and channel names and badges behind it can no longer be read
+- Both ends of the row fade into the panel, so no icon is cut off hard
+- "Read all" fits on one line
+- A little more room below the lists, so the last channel stops clear of the dock
+- The profile bar and the channel list are unchanged
+
+Tested in a simulated Discord only. 2.2.1 is not confirmed on a real iPhone yet.
+
 ## 2.2.0
 
 Your servers in a better place, and folders without the dragging. Your settings are kept.

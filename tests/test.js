@@ -899,10 +899,45 @@ test("dock: the icons move into a glass row and the list gets the full width", (
     assert.equal(flat(sideOf(tree).props.style).left, 0);
     assert.equal(sideOf(tree).props.children, "list 390");
     ["Direct messages", "Minecraft Builders", "Work, folder", "Valorant EU", "Family", "Add a server"].forEach(name => assert(labelled(tree, name), name));
-    assert.equal(glassIn(tree).length, 1, "one glass layer, however many servers there are");
+    assert.equal(glassIn(tree).length, 0, "no glass that can sink behind the list");
+    assert.equal(all(tree, n => n.key === "edge").length, 1, "one glass layer, however many servers there are");
     assert.equal(dockState(env), "shown");
     const dock = all(tree, n => flat(n.props.style).bottom === 102)[0];
     assert(dock, "sits 12 above Discord's bar");
+});
+const dockIn = tree => all(tree, n => n.type === "View" && flat(n.props.style).bottom === 102)[0];
+const alphaOf = color => color.length === 9 ? parseInt(color.slice(7), 16) / 255 : 1;
+test("dock: one frosted panel lies behind the row, in a layer of its own, at every strength", () => {
+    [0, 60, 100].forEach(strength => [true, false].forEach(blur => {
+        const env = boot({ servers: makeServers(LIST, FOLDERS), store: { strength, blur } }), dock = dockIn(home(env).tree);
+        assert(flat(dock.props.style).zIndex > 0, "its own layer above the list");
+        const parts = [].concat(dock.props.children), panel = parts[0], place = flat(panel.props.style);
+        assert.equal(all(panel, n => n.key === "body").length, 1, "the panel is drawn first");
+        assert(!(place.zIndex < 0) && place.left === 0 && place.right === 0 && place.top === 0 && place.bottom === 0);
+        assert.equal(place.borderTopLeftRadius, flat(parts[1].props.style).borderRadius);
+        assert(alphaOf(flat(all(panel, n => n.key === "body")[0].props.style).backgroundColor) >= 0.975, "text behind it cannot be read");
+    }));
+});
+test("dock: both ends melt into the panel, and stay out of the way of touches", () => {
+    const dock = dockIn(home(boot({ servers: makeServers(LIST) })).tree);
+    const body = rgb(flat(all(dock, n => n.key === "body")[0].props.style).backgroundColor.slice(0, 7));
+    ["left", "right"].forEach(side => {
+        const end = all(dock, n => n.key === side && n.type === "View")[0];
+        assert.equal(end.props.pointerEvents, "none"); assert.equal(end.props.style[side], 0);
+        const row = all(dock, n => n.type === "ScrollView")[0];
+        assert(flat(row.props.contentContainerStyle).paddingHorizontal >= end.props.style.width, "nothing is covered at rest");
+        const uri = all(end, n => n.type === "Image")[0].props.source.uri, pic = readPng(uri);
+        const outer = side === "left" ? 0 : pic.width - 1, inner = pic.width - 1 - outer;
+        assert(pic.at(outer, 70)[3] > 245 && pic.at(inner, 70)[3] < 10);
+        assert.deepEqual(pic.at(outer, 70).slice(0, 3), body);
+    });
+});
+test("dock: the Read all button is one line and still calls its plugin", () => {
+    const env = boot({ servers: makeServers(LIST) }); let taps = 0;
+    env.G.__readAllPress = () => taps++;
+    const button = labelled(home(env).tree, "Read All"), text = all(button, n => n.type === "Text")[0];
+    assert.equal(text.props.numberOfLines, 1); assert(text.props.adjustsFontSizeToFit); assert(flat(button.props.style).width >= 64);
+    button.props.onPress(); assert.equal(taps, 1);
 });
 test("dock: switching it off and on takes effect at once, and off is Discord's own layout", () => {
     const plain = mount(createElement(makeDiscord().files[P.main].default, {})).tree;
@@ -939,7 +974,7 @@ test("dock: the end of a list can be scrolled above it, and only while it is sho
     const list = () => all(mount(createElement(env.files[P.channels].default, { children: createElement("List", { insetEnd: 100, scrollIndicatorInsetBottom: 90 }) })).tree, n => n.type === "List")[0].props;
     assert.equal(list().insetEnd, 100);
     home(env);
-    assert.deepEqual([list().insetEnd, list().scrollIndicatorInsetBottom], [184, 174]);
+    assert.deepEqual([list().insetEnd, list().scrollIndicatorInsetBottom], [192, 182]);
     env.press("Server dock", false);
     assert.equal(list().insetEnd, 100);
 });
