@@ -1536,6 +1536,9 @@ test("backgrounds: disabled by default and a failed launch disables the feature"
     const settingsCrash = boot({ store: saved(LINK, { myBackgrounds: store.myBackgrounds, settingsOpening: true }) });
     assert.equal(settingsCrash.store.communityBackgrounds, false); assert.equal(settingsCrash.store.background, null);
     assert.equal(settingsCrash.store.backgroundCrashRecovery, true); assert.deepEqual(settingsCrash.store.myBackgrounds, store.myBackgrounds);
+    const upgraded = boot({ store: { version: "2.6.0", communityBackgrounds: true, background: LINK, myBackgrounds: store.myBackgrounds } });
+    assert.equal(upgraded.store.communityBackgrounds, false, "upgrade opts out of experimental 2.6.0");
+    assert.deepEqual(upgraded.store.myBackgrounds, store.myBackgrounds, "keeps personal backgrounds");
 });
 
 const STARTERS = ["Night Rain", "Rolling Fog", "Old Cemetery", "Misty Forest", "Starry Night", "First Snow", "Embers", "Moonlit Graves", "Pine Ridge", "Quiet Moon"];
