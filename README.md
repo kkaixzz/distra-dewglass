@@ -4,7 +4,7 @@ Gives Discord on your iPhone a clean glass look: floating glass bars, calm wallp
 
 **Only you see the look.** Your messages are not changed, and nothing on your Discord account is, with one exception you start yourself: server folders you make in the organizer and then apply.
 
-> **Version 2.5.0 has not been tried on a real iPhone yet.** It passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
+> **Version 2.6.0 has not been tried on a real iPhone yet.** It passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
 
 ## Install
 
@@ -37,6 +37,7 @@ Opening the address in a browser shows an error. That is normal: it is a folder,
 | Profile page | A soft banner that melts into the page, glass cards, a quieter Edit Profile button and a frosted bar. Your banner pictures, colorful banners and Nitro theme stay. A plain black or grey banner gets the color of the preset. Needs Colors to be on |
 | Your badges | Badges that Distra or a plugin adds are listed below Discord's own. They cannot be moved or hidden there |
 | Chat wallpaper | One soft gradient behind the header, the messages and the chat input |
+| Your own background | Moving or still scenes, a picture, a GIF or a video behind chats, lists and Settings instead of the gradient |
 | Server and channel lists | The same soft glow behind your lists, at half strength so names stay readable |
 | Tint my messages | A light tint and a colored line on messages you sent |
 | Settings | Frosted cards, small tinted icon tiles, a profile card, a round search field and a soft glow that also runs behind the top bar, in Discord's Settings, on pages made of the same rows and on the page of Dewglass |
@@ -63,6 +64,22 @@ The glow runs behind the bar with the X and the title as one picture, without a 
 **Pages behind the rows:** pages that Discord builds from the same kind of rows get the same look. Pages with a layout of their own keep Discord's, because changing those blindly could break them.
 
 **Copy Settings info** helps to check this on your phone. Open Discord's Settings, go to the settings of Dewglass from there and tap it. It copies the names of components, files and props, plus the Discord and Distra version. It does not copy messages, names of people, IDs or login data, and it sends nothing.
+
+## Community Backgrounds
+
+Open the settings of Dewglass and tap **Community Backgrounds**. The same row also sits in Discord's Settings, in the **Plugin Settings** section below Distra, when your Distra and Discord versions have the parts for it.
+
+- **Community:** ten scenes made for Dewglass (Night Rain, Rolling Fog, Old Cemetery, Misty Forest, Starry Night, First Snow, Embers, and the still Moonlit Graves, Pine Ridge and Quiet Moon), and below them what other people shared
+- **My backgrounds:** your own, saved on your phone. Edit, duplicate, share or delete them
+- **Create:** start with a scene, choose a picture or video from your phone, use a link, or paste code. The preview changes while you type, and mistakes are explained with the line they are on
+
+**Use the wallpaper of my preset** always brings the normal look back. **Dim the background** makes text easier to read. On scenes Dewglass knows every color and never dims less than text needs. It cannot see how bright a picture or video is, so choose more there if you need it.
+
+Movement is done by iOS, not by the plugin's own code, and it stops when the screen is not visible, when Discord is in the background and when you turn off **Moving backgrounds**. With Reduce Motion you see a still picture. GIFs and videos only move in chats.
+
+**Code of a background is never run.** It is a short list of colors and layers in JSON. Dewglass reads it with its own reader and refuses every word it does not know. The format is explained in [`community/README.md`](community/README.md).
+
+**Sharing** opens GitHub in your browser with the text filled in. You read it there and decide whether to send it. A background only appears in the list after it was looked at and added by hand. Files from your phone are not shared.
 
 ## Organize servers into folders
 
@@ -109,6 +126,7 @@ The **Status** section in the settings lists every area, whether it was hooked, 
 - **Screens that are already open** can keep parts of the old look until you reload Discord.
 - **It does not sort new servers by itself.** That would change your account without you asking.
 - **It cannot promise that Discord accepts it.** The folder save is a normal one, but any modified client is against Discord's rules (see below).
+- **The bars and the space behind the chat input keep solid or frosted colors** over a background of your own, because a moving picture cannot be cut to fit there.
 - **It uses Distra's theme system.** While Dewglass is on, it replaces your Distra theme. Turning it off brings your theme back.
 - **It does not follow light and dark mode by itself.** Choose Frost for a light look.
 - A Discord update can break single areas. The rest keeps working, and Status shows which one is affected.
@@ -123,13 +141,14 @@ The **Status** section in the settings lists every area, whether it was hooked, 
 - The see-through chat header, the fade behind the chat input and the glow behind the lists, which are new in 2.1.0
 - The server list, if Discord has given you its test with a home drawer. That version paints its own flat color
 - Whether each patch reaches every screen that uses the component
+- Community Backgrounds: how smooth the moving scenes are and what they cost in battery, whether GIFs, moving WebP pictures and videos play, whether choosing a file from the phone works from inside Distra, and the row in Discord's Settings
 - iPad, and Discord versions other than 354
 
 ## Is it safe?
 
 This is an unofficial plugin. It is not made or approved by Discord, Distra or Apple. **Modified Discord clients are against Discord's Terms of Service**, so use it at your own risk.
 
-The plugin itself makes no network requests. When you apply folders, Discord saves them the way it always does. It does not track you and does not read your login token. It reads your own user ID on the device, to know which messages and servers are yours, and your own name and picture, to show them at the top of Settings. All of the code is readable in [`index.js`](index.js).
+The plugin goes online in two cases only, both for Community Backgrounds. When you open that page, it reads the community list from this repository on GitHub. And when you choose or tap to show a background with a link, the picture or video is loaded from the site named on it. GitHub and that site can see your internet address, like with any website. Nothing about you or your account is in these requests, and none go to Discord. When you apply folders, Discord saves them the way it always does. It does not track you and does not read your login token. It reads your own user ID on the device, to know which messages and servers are yours, and your own name and picture, to show them at the top of Settings. All of the code is readable in [`index.js`](index.js).
 
 ## Tests
 
@@ -137,6 +156,6 @@ The plugin itself makes no network requests. When you apply folders, Discord sav
 node tests/test.js
 ```
 
-They run the plugin in a simulated Discord and cover missing and broken modules, turning off, reset, safe mode, the launch screen, updates while Discord is open, reuse of glass while scrolling, the wallpaper behind chats and lists, the clock and battery, the server dock, the organizer, the Settings screen and the pages behind it, the top bar, the press effect with and without Reduce Motion, what Copy Settings info leaves out, settings, and text contrast for every preset.
+They run the plugin in a simulated Discord and cover missing and broken modules, turning off, reset, safe mode, the launch screen, updates while Discord is open, reuse of glass while scrolling, the wallpaper behind chats and lists, the clock and battery, the server dock, the organizer, the Settings screen and the pages behind it, the top bar, the press effect with and without Reduce Motion, backgrounds (the code reader, links, movement, files, sharing and missing parts), what Copy Settings info leaves out, settings, and text contrast for every preset.
 
 [Changelog](CHANGELOG.md)

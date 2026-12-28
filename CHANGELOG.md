@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.6.0
+
+Community Backgrounds. Your settings are kept, and nothing changes until you choose a background.
+
+- **A new page:** Community Backgrounds, opened from the settings of Dewglass or from the Plugin Settings section in Discord's Settings
+- **Ten scenes made for Dewglass:** seven that move (rain, fog, a cemetery, a misty forest, stars, snow and embers) and three still ones. All art is drawn by the plugin itself
+- **My backgrounds:** create, edit, duplicate, share and delete your own, with a live preview and clear messages about mistakes
+- **Pictures, GIFs and videos** from a link or from your phone. If one cannot be shown, the wallpaper of your preset comes back
+- **Easy to read:** scenes are never dimmed less than text needs, and you can choose more
+- **Calm:** movement stops off screen, in the background and with Reduce Motion, and has its own switch
+- **Safe:** code of a background is only read, never run. If Discord closes while starting, your background is turned off but stays saved
+- **New: the plugin goes online** when you open this page (the list on GitHub) and when you use a background with a link. It never did before. Nothing goes to Discord
+
+Tested in a simulated Discord only. 2.6.0 is not confirmed on a real iPhone yet.
+
 ## 2.5.0
 
 Second stage of glass Settings. Your settings are kept.

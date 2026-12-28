@@ -494,15 +494,21 @@ test("only my own messages are tinted, and other highlights win", () => {
 function readPng(url) {
     const png = Buffer.from(url.split(",")[1], "base64");
     assert.equal(png.slice(0, 8).toString("hex"), "89504e470d0a1a0a");
-    let at = 8, data, width, height, channels;
+    let at = 8, data, width, height, channels, colors, clear;
     while (at < png.length) {
         const n = png.readUInt32BE(at), type = png.slice(at + 4, at + 8).toString();
-        if (type === "IHDR") { width = png.readUInt32BE(at + 8); height = png.readUInt32BE(at + 12); channels = png[at + 17] === 6 ? 4 : 3; }
+        if (type === "IHDR") { width = png.readUInt32BE(at + 8); height = png.readUInt32BE(at + 12); channels = png[at + 17] === 6 ? 4 : png[at + 17] === 3 ? 0 : 3; if (!channels) assert.equal(png[at + 16], 4); }
+        if (type === "PLTE") colors = png.slice(at + 8, at + 8 + n);
+        if (type === "tRNS") clear = png.slice(at + 8, at + 8 + n);
         if (type === "IDAT") data = png.slice(at + 8, at + 8 + n);
         if (zlib.crc32) assert.equal(png.readUInt32BE(at + 8 + n), zlib.crc32(png.slice(at + 4, at + 8 + n)));
         at += n + 12;
     }
     const px = zlib.inflateSync(data);
+    if (!channels) { // 16 colors, two pixels in a byte
+        const line = Math.ceil(width / 2) + 1; assert.equal(px.length, height * line); assert.equal(colors.length, 48); assert.equal(clear.length, 16);
+        return { width, height, at: (x, y) => { const two = px[y * line + 1 + (x >> 1)], n = x % 2 ? two & 15 : two >> 4; return [...colors.slice(n * 3, n * 3 + 3), clear[n]]; } };
+    }
     assert.equal(px.length, height * (width * channels + 1));
     return { width, height, at: (x, y) => [...px.slice(y * (width * channels + 1) + 1 + x * channels, y * (width * channels + 1) + 1 + (x + 1) * channels)] };
 }
@@ -1521,6 +1527,8 @@ function backgrounds(opt = {}) {
     tap("Community Backgrounds");
     return { env, page, find, tap, write, said, words: () => texts(page.tree).join("\n"), store: env.store };
 }
+/** What is on disk after a start that went well. */
+const rested = store => ({ ...JSON.parse(JSON.stringify(store)), booting: false });
 const chatOf = env => mount(createElement(env.files[P.view].default, {}));
 const drawnBack = tree => all(tree, n => n.type === "View" && n.props.accessibilityElementsHidden);
 const sceneCode = more => JSON.stringify({ name: "Mine", colors: ["#101820", "#203040"], ...more });
@@ -1530,7 +1538,7 @@ function withMedia(opt = {}) {
     Object.assign(discord.files, { [MEDIA.fast]: { default: p => createElement("Fast", p) }, [MEDIA.video]: { VideoComponent: p => createElement("Film", p) }, [MEDIA.folder]: { default: { getConstants: () => ({ DocumentsDirPath: "/var/app 1/Documents" }) } },
         [MEDIA.files]: { removeFile: (where, file) => { removed.push([where, file]); return Promise.resolve(); } }, [MEDIA.picker]: { default: { launchImageLibraryAsync: ask => { opt.asked = ask; return Promise.resolve(opt.picked); } } } });
     opt.props = { ...opt.props, keepLocalCopy: { pick() { }, keepLocalCopy: ask => { opt.kept = ask; return Promise.resolve([opt.copyFails ? { status: "error" } : { status: "success", localUri: "file:///var/old/Documents/abc/" + ask.files[0].fileName }]); } } };
-    return { ...opt, discord };
+    return Object.assign(opt, { discord });
 }
 const saved = (back, more) => ({ version: manifest.version, background: back, ...more });
 const LINK = { name: "Cat", author: "", type: "image", url: "https://pics.test.org/cat.jpg" };
@@ -1546,14 +1554,35 @@ test("backgrounds: nothing is chosen at first, and every scene applies, shows in
     b.tap("Use the wallpaper of my preset"); assert.equal(b.store.background, null); assert.equal(drawnBack(chatOf(b.env).tree).length, 0); assert(!("Error" in b.env.status()));
 });
 test("backgrounds: text stays readable on every scene with every preset, also when someone asks for no dimming", () => {
+    let low = 99, where = "";
     for (const preset of PRESETS) {
         const b = backgrounds({ store: { version: manifest.version, preset } });
         for (const name of STARTERS) {
-            b.tap("Apply " + name); b.store.background.dim = 0; b.store.dim = 0.01; const env = boot({ store: b.store }), box = drawnBack(chatOf(env).tree)[0], dim = flat(all(box, n => n.key === "dim")[0].props.style).backgroundColor;
-            const text = env.theme().semanticColors.TEXT_DEFAULT[0], base = readPng(pictures(box)[0].props.source.uri), at = typeof base.at === "function" ? base.at : null; assert(at, Object.keys(base).join());
-            for (let y = 0; y < base.height; y += 9) for (let x = 0; x < base.width; x += 9) assert(ratio(cover(at(x, y).slice(0, 3), dim), rgb(text)) >= 4.5, preset + " " + name);
+            b.tap("Apply " + name); b.store.background.dim = 0; b.store.dim = 0.01;
+            const env = boot({ store: rested(b.store) }), box = drawnBack(chatOf(env).tree)[0], dim = flat(all(box, n => n.key === "dim")[0].props.style).backgroundColor, text = rgb(env.theme().type === "light" ? "#10192a" : "#f4f7fb"), layers = [];
+            // Every picture with the strength it really gets from the boxes around it.
+            (function walk(node, strength) {
+                if (Array.isArray(node)) return node.forEach(n => walk(n, strength));
+                if (!node || typeof node !== "object" || node.key === "dim") return;
+                const style = flat(node.props.style), now = strength * (style.opacity === undefined ? 1 : style.opacity);
+                if (node.type === "Image") layers.push({ uri: node.props.source.uri, now });
+                walk(node.props.children, now);
+            })(box, 1);
+            const base = readPng(layers.shift().uri), spots = [], seenBefore = new Set();
+            for (let y = 0; y < base.height; y += 9) for (let x = 0; x < base.width; x += 9) spots.push(base.at(x, y).slice(0, 3));
+            // The strongest patch of each layer, as large as a part of a letter, over every spot of the ground.
+            const tops = layers.filter(l => !seenBefore.has(l.uri + l.now) && seenBefore.add(l.uri + l.now)).map(({ uri, now }) => {
+                const pic = readPng(uri), side = 6; let best = 0;
+                for (let y = 0; y + side <= pic.height; y += 3) for (let x = 0; x + side <= pic.width; x += 3) { let sum = 0; for (let i = 0; i < side * side; i++) sum += pic.at(x + i % side, y + (i / side | 0))[3]; best = Math.max(best, sum); }
+                return { color: pic.at(0, 0).slice(0, 3), a: best / side / side / 255 * now };
+            });
+            assert(tops.length && tops.every(l => l.a > 0), name);
+            for (const spot of spots) for (const top of [{ color: spot, a: 0 }, ...tops]) {
+                const seen = ratio(cover(spot.map((v, i) => v * (1 - top.a) + top.color[i] * top.a), dim), text); if (seen < low) { low = seen; where = preset + ", " + name; }
+            }
         }
     }
+    console.log("     lowest contrast on a scene " + low.toFixed(2) + " (" + where + ")"); assert(low >= 4.5, where + " " + low);
 });
 test("backgrounds: the editor says what is wrong and on which line", () => {
     const b = backgrounds(); b.tap("Create"); b.tap("Start with a scene"); assert.equal(b.said(), "The code is fine.");
@@ -1563,6 +1592,10 @@ test("backgrounds: the editor says what is wrong and on which line", () => {
         b.write(text); assert(b.said().includes(part), JSON.stringify(text.slice(0, 80)) + " said " + b.said());
     }
     b.write(sceneCode().replace(/"/g, "\u201c")); assert.equal(b.said(), "The code is fine.", "curly quotes of the iPhone keyboard"); b.tap("Save"); assert.equal(b.store.myBackgrounds[0].back.name, "Mine");
+});
+test("backgrounds: the written format matches the code", () => {
+    const doc = fs.readFileSync(path.join(root, "community", "README.md"), "utf8"), b = backgrounds(); b.tap("Create"); b.tap("Start with a scene"); b.write(doc.match(/### Example\n\n```json\n([\s\S]*?)```/)[1]); assert.equal(b.said(), "The code is fine.");
+    b.write(sceneCode({ layers: [{ kind: "x" }] })); for (const kind of b.said().split("one of ")[1].split(", ")) assert(doc.includes("`" + kind.replace(".", "") + "`"), kind);
 });
 test("backgrounds: code from others is only read, never run, and strange links are refused", () => {
     const b = backgrounds(); b.tap("Create"); b.tap("Picture from a link"); globalThis.ran = false; b.tap("Save and apply"); assert(b.said().includes("your own link")); assert.equal(b.store.background, null);
@@ -1577,14 +1610,14 @@ test("backgrounds: create, edit, duplicate and delete, and an edit shows at once
     b.tap("Edit Mine"); b.write(sceneCode({ name: "Newer", colors: ["#401010"] })); b.tap("Close"); assert(b.find("Tap again to leave without saving")); b.tap("Save"); assert.equal(b.store.myBackgrounds.length, 1); assert.equal(b.store.background.name, "Newer");
     b.tap("Duplicate Newer"); assert.deepEqual(b.store.myBackgrounds.map(e => e.back.name).sort(), ["Newer", "Newer copy"]);
     b.tap("Delete Newer"); assert.equal(b.store.myBackgrounds.length, 2, "asks first"); b.tap("Tap again to delete Newer"); assert.deepEqual(b.store.myBackgrounds.map(e => e.back.name), ["Newer copy"]); assert.equal(b.store.background, null, "back to the preset");
-    assert.equal(boot({ store: JSON.parse(JSON.stringify(b.store)) }).store.myBackgrounds.length, 1, "still there after a restart");
+    assert.equal(boot({ store: rested(b.store) }).store.myBackgrounds.length, 1, "still there after a restart");
 });
 test("backgrounds: movement uses iOS, is shared, and stops off screen, in the background, with Reduce Motion and when turned off", () => {
-    const running = o => o.loops.filter(l => l.on), rain = store => { const b = backgrounds({ store }); b.tap("Apply Night Rain"); return b.store; }, store = rain();
+    const running = o => o.loops.filter(l => l.on), rain = store => { const b = backgrounds({ store }); b.tap("Apply Night Rain"); return rested(b.store); }, store = rain();
     const o = { calm: false, loops: [], store }, env = boot(o), chat = chatOf(env); const count = running(o).length; assert(count >= 4, "rain and fog move: " + count); assert(running(o).every(l => l.to.useNativeDriver === true && l.to.isInteraction === false));
     const list = settingsScreen(env); assert.equal(running(o).length, count, "Settings moves in step with the same clocks"); list.unmount(); assert.equal(running(o).length, count); env.listeners.forEach(f => f("background")); assert.equal(running(o).length, 0, "app in the background"); env.listeners.forEach(f => f("active")); assert.equal(running(o).length, count);
     chat.unmount(); assert.equal(running(o).length, 0, "off screen"); assert.equal(env.listeners.size, 0); chatOf(env); assert(running(o).length > 0); env.plugin.onUnload(); assert.equal(running(o).length, 0, "after unload");
-    for (const more of [{ calm: true }, {}, { calm: false, store: { ...store, moveBackground: false } }, { calm: false, props: { useRoute: { useRoute: () => ({}), useNavigation: () => ({}), useIsFocused: () => false } } }]) { const q = { loops: [], store, ...more }, e = boot(q); assert.equal(drawnBack(chatOf(e).tree).length, 1, "a still picture"); assert.equal(running(q).length, 0, JSON.stringify(Object.keys(more))); }
+    for (const more of [{ calm: true }, {}, { calm: false, store: { ...store, moveBackground: false } }, { calm: false, props: { useRoute: { useRoute: () => ({}), useNavigation: () => ({}), useIsFocused: () => false } } }]) { const q = { loops: [], ...more, store: rested(more.store || store) }, e = boot(q); assert.equal(drawnBack(chatOf(e).tree).length, 1, "a still picture"); assert.equal(running(q).length, 0, JSON.stringify(Object.keys(more))); }
     const still = backgrounds({ calm: false, loops: [] }); still.tap("Apply Quiet Moon"); still.env.opt.loops.length = 0; chatOf(still.env); assert.equal(running(still.env.opt).length, 0); assert(still.words().includes("By Dewglass. Still")); assert(still.words().includes("By Dewglass. Animated"));
 });
 test("backgrounds: a picture, a GIF and a video use Discord's own parts, and a missing or broken one gives the preset back", () => {
@@ -1623,7 +1656,7 @@ test("backgrounds: nothing goes online before the page opens, and links of other
 });
 slow("backgrounds: the community list shows good entries, skips bad ones, and asks before it opens a link", async () => {
     const list = { backgrounds: [{ name: "Teal", author: "Ana", colors: ["#0a2a2a"] }, { name: "Bad", colors: ["x"] }, null, { ...LINK, author: "Bo" }, { name: "Sneaky", type: "image", file: "/etc/passwd" }] };
-    const b = backgrounds(withMedia({ fetcher: url => Promise.resolve(url.includes("/main/") ? { ok: false } : { ok: true, text: () => Promise.resolve(JSON.stringify(list)) }) })); await settle(); b.env.time.tick(5000); b.page.render();
+    const b = backgrounds(withMedia({ fetcher: url => Promise.resolve(url.includes("/main/") ? { ok: false } : { ok: true, text: () => Promise.resolve(JSON.stringify(list)) }) })); await settle(); b.page.render(); b.env.time.tick(5000); b.page.render();
     assert(b.find("Apply Teal") && b.find("Apply Cat") && !b.find("Apply Bad") && !b.find("Apply Sneaky")); assert(b.words().includes("By Ana. Still")); assert.equal(all(b.page.tree, n => n.type === "Fast").length, 0); b.tap("Show Cat from pics.test.org"); assert.equal(all(b.page.tree, n => n.type === "Fast").length, 1);
     b.tap("Save a copy of Teal"); assert.equal(b.store.myBackgrounds[0].back.name, "Teal"); b.tap("Apply Teal"); assert.equal(b.store.background.author, "Ana");
     for (const fetcher of [() => Promise.reject(new Error("offline")), () => { throw new Error("x"); }, () => Promise.resolve({ ok: true, text: () => Promise.resolve("<html>") }), undefined]) { const off = backgrounds({ fetcher }); await settle(); off.page.render(); assert(off.words().includes("could not be loaded"), off.words()); assert(off.find("Apply Night Rain")); }
