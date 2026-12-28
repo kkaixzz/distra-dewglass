@@ -10,19 +10,29 @@
     //   3. A short launch screen, through React Native's AppRegistry wrapper.
     // The paths and props were read from Discord 354.6 (the version Distra is built for).
     // Nothing here talks to the network or to your Discord account.
+    //
+    // Design rules, so every part looks like the same material:
+    //   - Every surface comes from one ramp of one hue per preset. Nothing is mixed with grey, black or white.
+    //   - See-through color is only used on top of real blur. Without blur, surfaces are solid.
+    //   - One hairline edge and one soft sheen per surface. No shadows under see-through layers.
+    //   - Corners come from RADIUS and nowhere else.
 
-    var VERSION = "1.0.0";
+    var VERSION = "2.0.0";
     var THEME_ID = "dewglass";
     /** The id Distra gives a theme that a plugin applies. */
     var OUR_THEME = "plugin:" + THEME_ID;
     /** A start counts as good after this long. */
     var STABLE_MS = 8000;
-    var LAUNCH_SHOW_MS = 1300;
-    var LAUNCH_FADE_MS = 350;
+    var LAUNCH_ENTER_MS = 320;
+    var LAUNCH_SHOW_MS = 750;
+    var LAUNCH_FADE_MS = 250;
     /** The launch screen is only used for the first screen Discord opens within this time. */
     var LAUNCH_WINDOW_MS = 15000;
     /** An area that fails this often is switched off until the next start. */
     var MAX_FAILURES = 3;
+    var RADIUS = { control: 14, card: 20, input: 24, sheet: 28 };
+    /** Size of the wallpaper picture. It is a smooth gradient, so iOS can scale it up without visible steps. */
+    var WALL_WIDTH = 60, WALL_HEIGHT = 130;
 
     var metro = vendetta.metro;
     var patcher = vendetta.patcher;
@@ -36,22 +46,22 @@
         ["headers", "Headers", "The bar at the top of screens"],
         ["cards", "Cards and lists", "Cards and settings groups"],
         ["sheets", "Sheets", "Panels that slide up"],
-        ["buttons", "Buttons", "Glass colors and edges"],
+        ["buttons", "Buttons", "Colors and edges of buttons"],
         ["messages", "Tint my messages", "A light tint behind messages you sent"]
     ];
 
-    /** hue and sat color the greys. wall is [top, bottom, glow, glow]. */
+    /** hue and sat color every surface. wall holds the two glows of the wallpaper. */
     var PRESETS = {
-        dew: { title: "Dew", hue: 212, sat: 0.34, accent: "#4cc2ff", tint: "#7fc4ff", wall: ["#0a1a30", "#0d2238", "#1c5a8c", "#3a2f86"] },
-        dusk: { title: "Dusk", hue: 262, sat: 0.3, accent: "#b69cff", tint: "#b8a2ff", wall: ["#150f2c", "#1d1230", "#5b3a9c", "#8a2f6b"] },
-        moss: { title: "Moss", hue: 158, sat: 0.24, accent: "#5fd9a6", tint: "#8fe3c0", wall: ["#08201b", "#0c1f22", "#1d6b52", "#1d4f6b"] },
-        ember: { title: "Ember", hue: 18, sat: 0.24, accent: "#ff9d6c", tint: "#ffb48f", wall: ["#24110e", "#1f1016", "#8a3d24", "#6b2348"] },
-        ink: { title: "Ink", hue: 220, sat: 0.05, accent: "#c9d3e0", tint: "#ffffff", wall: ["#08090b", "#0c0d10", "#262a31", "#1d1f27"] },
-        frost: { title: "Frost (light)", light: true, hue: 212, sat: 0.3, accent: "#1f6fd6", tint: "#ffffff", wall: ["#e9f1fb", "#f3f0fb", "#c6ddf7", "#e0d2f5"] }
+        dew: { title: "Dew", hue: 212, sat: 0.36, accent: "#4cc2ff", wall: ["#154a75", "#282c72"] },
+        dusk: { title: "Dusk", hue: 262, sat: 0.32, accent: "#b69cff", wall: ["#422b7d", "#6b2a63"] },
+        moss: { title: "Moss", hue: 160, sat: 0.24, accent: "#5fd9a6", wall: ["#155441", "#184456"] },
+        ember: { title: "Ember", hue: 16, sat: 0.26, accent: "#ff9d6c", wall: ["#6b311c", "#521f40"] },
+        ink: { title: "Ink", hue: 220, sat: 0.08, accent: "#a9c4ea", wall: ["#272d38", "#1d2430"] },
+        frost: { title: "Frost (light)", light: true, hue: 214, sat: 0.5, accent: "#1f6fd6", wall: ["#cfe3fa", "#e3dcf8"] }
     };
 
-    var ACCENTS = ["#4cc2ff", "#b69cff", "#5fd9a6", "#ff9d6c", "#ff7fa8", "#ffd25e"];
-    var TINTS = [["", "Preset"], ["#ffffff", "Clear"], ["#7fc4ff", "Blue"], ["#b8a2ff", "Violet"], ["#ff9dbf", "Rose"], ["#8fe3c0", "Mint"], ["#ffcf8a", "Amber"]];
+    var ACCENTS = [["#4cc2ff", "Sky"], ["#b69cff", "Lilac"], ["#5fd9a6", "Jade"], ["#ff9d6c", "Coral"], ["#ff7fa8", "Pink"], ["#ffd25e", "Gold"]];
+    var TINTS = [["", "Preset"], ["#ffffff", "Neutral"], ["#7fc4ff", "Blue"], ["#b8a2ff", "Violet"], ["#ff9dbf", "Rose"], ["#8fe3c0", "Mint"], ["#ffcf8a", "Amber"]];
 
     var FILES = {
         barBackground: "modules/main_tabs_v2/native/you_bar/YouBarBackground.tsx",
@@ -83,6 +93,7 @@
     var appStateListener = null;
     var Boundary = null;
     var loadedAt = 0;
+    var userStore = null;
     /** Kept for the whole session: removing the wrapper from a live screen would restart Discord's UI. */
     var launch = { installed: false, armed: false, used: false, rootTag: undefined, state: "Not used" };
 
@@ -154,9 +165,10 @@
         return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
     }
     function alpha(hex, opacity) { return hex.slice(0, 7) + hex2(opacity * 255); }
-    function mix(a, b, amount) {
-        var x = toRgb(a), y = toRgb(b);
-        return toHex([0, 1, 2].map(function (i) { return x[i] + (y[i] - x[i]) * amount; }));
+    /** What `top` looks like when it covers `under` with this opacity. */
+    function over(under, top, opacity) {
+        var x = toRgb(under), y = toRgb(top);
+        return toHex([0, 1, 2].map(function (i) { return x[i] + (y[i] - x[i]) * opacity; }));
     }
     function hsl(hue, sat, light) {
         var a = sat * Math.min(light, 1 - light);
@@ -164,6 +176,14 @@
             var k = (n + hue / 30) % 12;
             return 255 * (light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
         }));
+    }
+    function toHsl(hex) {
+        var c = toRgb(hex).map(function (v) { return v / 255; });
+        var high = Math.max(c[0], c[1], c[2]), low = Math.min(c[0], c[1], c[2]), range = high - low;
+        var light = (high + low) / 2;
+        if (!range) return [0, 0, light];
+        var hue = high === c[0] ? (c[1] - c[2]) / range + 6 : high === c[1] ? (c[2] - c[0]) / range + 2 : (c[0] - c[1]) / range + 4;
+        return [hue * 60 % 360, range / (1 - Math.abs(2 * light - 1)), light];
     }
     function luminance(hex) {
         var c = toRgb(hex).map(function (v) {
@@ -176,11 +196,14 @@
         var x = luminance(a), y = luminance(b);
         return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
     }
-    /** Moves `color` toward `toward` until it is readable on `background`. */
-    function readable(color, background, toward, ratio) {
-        var out = color;
-        for (var i = 0; i < 20 && contrast(out, background) < ratio; i++) out = mix(out, toward, 0.1);
-        return out;
+    /** Makes `color` lighter (step > 0) or deeper until it is readable on every background. Keeps its hue, so it stays clean. */
+    function readable(color, backgrounds, step, ratio) {
+        var c = toHsl(color), out = color.slice(0, 7);
+        for (var light = c[2]; light > 0 && light < 1; light += step) {
+            out = hsl(c[0], c[1], light);
+            if (backgrounds.every(function (background) { return contrast(out, background) >= ratio; })) return out;
+        }
+        return step > 0 ? "#ffffff" : "#000000";
     }
     function validHex(text) {
         var match = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(String(text == null ? "" : text).trim());
@@ -190,7 +213,7 @@
     }
 
     /** Lightness of Discord's NEUTRAL_1 (white) to NEUTRAL_100 (black) greys. */
-    var RAMP = [[1, 1], [24, 0.675], [50, 0.335], [84, 0.14], [100, 0.02]];
+    var RAMP = [[1, 1], [24, 0.7], [50, 0.335], [84, 0.14], [100, 0.02]];
     function rampLight(step) {
         for (var i = 1; i < RAMP.length; i++) {
             if (step > RAMP[i][0]) continue;
@@ -198,6 +221,11 @@
             return a[1] + (b[1] - a[1]) * (step - a[0]) / (b[0] - a[0]);
         }
         return 0;
+    }
+    /** One step of a preset's ramp. The light end has less color, so text looks white and not blue. */
+    function neutral(p, step) {
+        var amount = p.light ? 1 : clamp(0.45 + step / 90, 0.45, 1);
+        return hsl(p.hue, p.sat * amount, rampLight(step));
     }
 
     function preset() { return PRESETS[store.preset] || PRESETS.dew; }
@@ -207,38 +235,53 @@
         var p = preset();
         var light = !!p.light;
         var strength = clamp(Number(store.strength) || 0, 0, 100) / 100;
-        var tint = validHex(store.tint) || p.tint;
         var accent = validHex(store.accent) || p.accent;
-        var ground = light ? hsl(p.hue, p.sat, 0.95) : hsl(p.hue, p.sat, 0.1);
-        var body = light ? mix("#ffffff", tint, 0.08) : mix(hsl(p.hue, p.sat, 0.12), tint, 0.08);
-        // Never below 0.64: text on the glass has to stay readable on top of any picture.
-        var opacity = 0.94 - 0.3 * strength;
+        var ground = neutral(p, light ? 4 : 90);
+        var surface = neutral(p, light ? 1 : 84);
+        var raised = neutral(p, light ? 8 : 78);
+        // A tint changes the hue of the glass. It is never mixed in as a layer, which would look like haze.
+        var tint = validHex(store.tint), tintHsl = tint ? toHsl(tint) : null;
+        var bodyHue = tintHsl && tintHsl[1] > 0.05 ? tintHsl[0] : p.hue;
+        var bodySat = tintHsl && tintHsl[1] <= 0.05 ? 0.06 : p.sat;
+        var body = hsl(bodyHue, bodySat, light ? 0.98 : 0.13);
+        var line = light ? neutral(p, 70) : hsl(p.hue, 0.5, 0.88);
+        var text = light ? "#10192a" : "#f4f7fb";
+        var button = readable(accent, ["#ffffff"], -0.01, 4.6);
+        // Behind messages. In the dark it uses the deep button color: a pale accent would only look like fog there.
+        var wash = light ? accent : button;
+        // Every place where colored text can end up, glows and message tint included.
+        var places = [ground, surface, raised, body];
+        p.wall.forEach(function (glow) {
+            var wall = over(ground, glow, 0.8);
+            places.push(wall, over(wall, wash, 0.16));
+        });
         return {
             version: (look ? look.version : 0) + 1,
             light: light,
-            strength: strength,
-            hue: p.hue,
-            sat: p.sat,
+            preset: p,
             ground: ground,
+            surface: surface,
+            raised: raised,
+            pressed: neutral(p, light ? 13 : 72),
             body: body,
-            opacity: opacity,
-            fill: alpha(body, opacity),
-            veil: light ? alpha("#ffffff", 0.6 + 0.3 * strength) : alpha(tint, 0.05 + 0.06 * strength),
-            veilPressed: light ? alpha(mix("#ffffff", tint, 0.5), 0.95) : alpha(tint, 0.14 + 0.06 * strength),
-            edge: light ? alpha("#ffffff", 0.95) : alpha(mix(tint, "#ffffff", 0.5), 0.14 + 0.14 * strength),
-            edgeSoft: light ? alpha("#10233d", 0.1) : alpha(mix(tint, "#ffffff", 0.5), 0.08 + 0.08 * strength),
-            shine: alpha("#ffffff", light ? 0.35 : 0.03 + 0.05 * strength),
-            glint: alpha("#ffffff", light ? 0.9 : 0.2 + 0.25 * strength),
-            text: light ? "#10192a" : "#f4f7fb",
+            // Only used on real blur. Never below 0.64, so text stays readable on top of any picture.
+            opacity: 0.88 - 0.24 * strength,
+            line: line,
+            edge: alpha(line, light ? 0.16 : 0.14 + 0.06 * strength),
+            sheen: light ? 0.5 : 0.05 + 0.05 * strength,
+            text: text,
+            faint: light ? "#4a566a" : "#aab5c6",
             accent: accent,
-            accentText: readable(accent, ground, light ? "#000000" : "#ffffff", 4.5),
-            button: readable(accent, "#ffffff", "#000000", 4.5),
-            wall: p.wall
+            accentText: readable(accent, places, light ? -0.01 : 0.01, 4.6),
+            button: button,
+            mention: alpha(wash, light ? 0.1 : 0.16),
+            mine: alpha(wash, light ? 0.08 : 0.13),
+            wall: [ground, neutral(p, light ? 6 : 94)].concat(p.wall)
         };
     }
 
     // ------------------------------------------------------------------
-    // Wallpaper: a tiny PNG made here, so no picture has to be downloaded.
+    // Pictures: tiny PNGs made here, so nothing has to be downloaded.
 
     var CRC = null;
     function crc32(bytes) {
@@ -254,9 +297,14 @@
         for (var i = 0; i < bytes.length; i++) crc = CRC[(crc ^ bytes[i]) & 255] ^ (crc >>> 8);
         return (crc ^ 0xffffffff) >>> 0;
     }
+    function charCodes(text) {
+        var out = [];
+        for (var i = 0; i < text.length; i++) out.push(text.charCodeAt(i) & 255);
+        return out;
+    }
     function u32(value) { return [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255]; }
     function chunk(type, data) {
-        var body = type.split("").map(function (c) { return c.charCodeAt(0); }).concat(data);
+        var body = charCodes(type).concat(data);
         return u32(data.length).concat(body, u32(crc32(body)));
     }
     function base64(bytes) {
@@ -269,36 +317,57 @@
         }
         return out;
     }
+    /** `raw` is the pixel data with a 0 before each row. It has to stay under 65536 bytes: one uncompressed block. */
+    function png(width, height, hasAlpha, raw) {
+        var a = 1, b = 0, size = raw.length;
+        for (var i = 0; i < size; i++) {
+            a = (a + raw[i]) % 65521;
+            b = (b + a) % 65521;
+        }
+        var data = [0x78, 0x01, 1, size & 255, size >> 8, ~size & 255, (~size >> 8) & 255].concat(raw, u32(((b << 16) | a) >>> 0));
+        return "data:image/png;base64," + base64([137, 80, 78, 71, 13, 10, 26, 10]
+            .concat(chunk("IHDR", u32(width).concat(u32(height), [8, hasAlpha ? 6 : 2, 0, 0, 0])), chunk("IDAT", data), chunk("IEND", [])));
+    }
 
     var wallCache = {};
+    function wallKey(colors) { return colors.join() + "@" + WALL_WIDTH + "x" + WALL_HEIGHT; }
     function wallpaper(colors) {
-        var key = colors.join();
+        var key = wallKey(colors);
         if (wallCache[key]) return wallCache[key];
-        var width = 30, height = 64;
-        var top = toRgb(colors[0]), bottom = toRgb(colors[1]);
-        var glows = [[0.85, 0.16, 0.4, toRgb(colors[2])], [0.1, 0.78, 0.45, toRgb(colors[3])]];
-        var raw = [];
-        for (var y = 0; y < height; y++) {
+        var c = colors.map(toRgb), raw = [];
+        for (var y = 0; y < WALL_HEIGHT; y++) {
             raw.push(0);
-            for (var x = 0; x < width; x++) {
-                var fx = x / (width - 1), fy = y / (height - 1);
-                var pixel = top.map(function (v, i) { return v + (bottom[i] - v) * fy; });
-                glows.forEach(function (glow) {
-                    var dx = fx - glow[0], dy = (fy - glow[1]) * 1.6;
-                    var power = 0.75 * Math.exp(-(dx * dx + dy * dy) / (2 * glow[2] * glow[2]));
-                    pixel = pixel.map(function (v, i) { return v + (glow[3][i] - v) * power; });
-                });
-                pixel.forEach(function (v) { raw.push(Math.round(clamp(v, 0, 255))); });
+            var fy = y / (WALL_HEIGHT - 1);
+            for (var x = 0; x < WALL_WIDTH; x++) {
+                var fx = x / (WALL_WIDTH - 1);
+                var dx = fx - 0.95, dy = (fy - 0.22) * 1.7;
+                var first = 0.7 * Math.exp(-(dx * dx + dy * dy) / 0.32);
+                dx = fx - 0.02;
+                dy = (fy - 0.74) * 1.7;
+                var second = 0.6 * Math.exp(-(dx * dx + dy * dy) / 0.36);
+                // Less than one step of noise. It hides the bands a dark gradient gets on a phone screen.
+                var dither = ((x * 5 + y * 3) % 8) / 8 - 0.44;
+                for (var i = 0; i < 3; i++) {
+                    var v = c[0][i] + (c[1][i] - c[0][i]) * fy;
+                    v += (c[2][i] - v) * first;
+                    v += (c[3][i] - v) * second;
+                    raw.push(clamp(Math.round(v + dither), 0, 255));
+                }
             }
         }
-        var a = 1, b = 0;
-        raw.forEach(function (v) { a = (a + v) % 65521; b = (b + a) % 65521; });
-        var size = raw.length;
-        // One uncompressed deflate block.
-        var zlib = [0x78, 0x01, 1, size & 255, size >> 8, ~size & 255, (~size >> 8) & 255].concat(raw, u32(((b << 16) | a) >>> 0));
-        var png = [137, 80, 78, 71, 13, 10, 26, 10]
-            .concat(chunk("IHDR", u32(width).concat(u32(height), [8, 2, 0, 0, 0])), chunk("IDAT", zlib), chunk("IEND", []));
-        return (wallCache[key] = "data:image/png;base64," + base64(png));
+        return (wallCache[key] = png(WALL_WIDTH, WALL_HEIGHT, false, raw));
+    }
+
+    var sheenPicture = null;
+    /** White that fades out downwards: the soft light on top of glass. */
+    function sheen() {
+        if (sheenPicture) return sheenPicture;
+        var raw = [];
+        for (var y = 0; y < 48; y++) {
+            var left = 1 - y / 47;
+            raw.push(0, 255, 255, 255, Math.round(255 * left * left));
+        }
+        return (sheenPicture = png(1, 48, true, raw));
     }
 
     // ------------------------------------------------------------------
@@ -309,51 +378,51 @@
         return api && typeof api.applyPluginTheme === "function" && typeof api.selectTheme === "function" && typeof api.getSelectedTheme === "function" ? api : null;
     }
 
+    /** All backgrounds here are solid: Discord draws them without blur, so text below would show through. */
     function buildSemantic() {
         var s = {};
         function set(names, color) { names.forEach(function (name) { s[name] = color; }); }
         if (on("colors")) {
             set(["TEXT_LINK", "TEXT_BRAND", "ICON_BRAND", "CONTROL_BRAND_FOREGROUND"], look.accentText);
             set(["BACKGROUND_BRAND"], look.button);
-            set(["BORDER_MUTED", "BORDER_SUBTLE"], look.edgeSoft);
-            set(["MESSAGE_MENTIONED_BACKGROUND_DEFAULT"], alpha(look.accent, 0.12));
+            set(["BORDER_MUTED", "BORDER_SUBTLE"], look.edge);
+            set(["MESSAGE_MENTIONED_BACKGROUND_DEFAULT"], look.mention);
+            set(["MESSAGE_HIGHLIGHT_BACKGROUND_DEFAULT"], look.mine);
         }
-        if (on("tabBar")) {
-            set(["MOBILE_FLOATINGBAR_BACKGROUND", "MOBILE_FLOATINGBAR_BACKGROUND_NAMEPLATE"], look.fill);
-        }
+        if (on("tabBar")) set(["MOBILE_FLOATINGBAR_BACKGROUND", "MOBILE_FLOATINGBAR_BACKGROUND_NAMEPLATE"], look.surface);
         if (on("chatInput")) {
-            set(["MOBILE_CHATINPUT_BACKGROUND_DEFAULT", "MOBILE_CHATINPUT_BACKGROUND_ACTIVE"], look.fill);
+            set(["MOBILE_CHATINPUT_BACKGROUND_DEFAULT", "MOBILE_CHATINPUT_BACKGROUND_ACTIVE"], look.surface);
             set(["MOBILE_CHATINPUT_BORDER_DEFAULT", "MOBILE_CHATINPUT_BORDER_ACTIVE"], look.edge);
         }
-        if (on("headers")) set(["MOBILE_HEADER_BORDER"], look.edgeSoft);
+        if (on("headers")) set(["MOBILE_HEADER_BORDER"], look.edge);
         if (on("cards")) {
-            set(["TABLEROW_BACKGROUND_DEFAULT", "CARD_BACKGROUND_DEFAULT", "CARD_SECONDARY_BACKGROUND_DEFAULT"], look.veil);
-            set(["TABLEROW_BACKGROUND_PRESSED", "CARD_SECONDARY_BACKGROUND_ACTIVE"], look.veilPressed);
+            set(["TABLEROW_BACKGROUND_DEFAULT", "CARD_BACKGROUND_DEFAULT", "CARD_SECONDARY_BACKGROUND_DEFAULT"], look.surface);
+            set(["TABLEROW_BACKGROUND_PRESSED", "CARD_SECONDARY_BACKGROUND_ACTIVE"], look.raised);
         }
-        if (on("sheets")) set(["MOBILE_ACTIONSHEET_BACKGROUND"], alpha(look.body, Math.max(look.opacity, 0.8)));
+        if (on("sheets")) set(["MOBILE_ACTIONSHEET_BACKGROUND"], look.light ? look.ground : look.body);
         if (on("buttons")) {
+            var button = toHsl(look.button);
             set(["CONTROL_PRIMARY_BACKGROUND_DEFAULT"], look.button);
-            set(["CONTROL_PRIMARY_BACKGROUND_ACTIVE"], mix(look.button, "#000000", 0.15));
+            set(["CONTROL_PRIMARY_BACKGROUND_ACTIVE"], hsl(button[0], button[1], button[2] * 0.86));
             set(["CONTROL_PRIMARY_TEXT_DEFAULT"], "#ffffff");
-            set(["CONTROL_PRIMARY_BORDER_DEFAULT", "CONTROL_PRIMARY_BORDER_ACTIVE"], alpha("#ffffff", 0.35));
-            set(["CONTROL_SECONDARY_BACKGROUND_DEFAULT"], look.veilPressed);
-            set(["CONTROL_SECONDARY_BACKGROUND_ACTIVE"], look.veil);
-            set(["CONTROL_SECONDARY_BORDER_DEFAULT", "CONTROL_SECONDARY_BORDER_ACTIVE"], look.light ? look.edgeSoft : look.edge);
+            set(["CONTROL_PRIMARY_BORDER_DEFAULT", "CONTROL_PRIMARY_BORDER_ACTIVE"], alpha("#ffffff", 0.12));
+            set(["CONTROL_SECONDARY_BACKGROUND_DEFAULT"], look.raised);
+            set(["CONTROL_SECONDARY_BACKGROUND_ACTIVE"], look.pressed);
+            set(["CONTROL_SECONDARY_BORDER_DEFAULT", "CONTROL_SECONDARY_BORDER_ACTIVE"], look.edge);
         }
         return s;
     }
 
+    /** Without the picture: that is only made when the theme really has to be applied. */
     function buildManifest() {
         var raw = {};
         if (on("colors")) {
-            for (var step = 1; step <= 100; step++) raw["NEUTRAL_" + step] = hsl(look.hue, look.sat, rampLight(step));
+            for (var step = 1; step <= 100; step++) raw["NEUTRAL_" + step] = neutral(look.preset, step);
             raw.BRAND_500 = raw.BLURPLE_50 = look.button;
             raw.BRAND_360 = look.accentText;
         }
         var main = { type: look.light ? "light" : "dark", raw: raw, semantic: buildSemantic() };
-        // Distra makes the message list see-through and puts this picture behind it.
-        if (on("wallpaper")) main.background = { url: wallpaper(look.wall), opacity: 0.85 };
-        var print = crc32(JSON.stringify(main).split("").map(function (c) { return c.charCodeAt(0) & 255; })).toString(16);
+        var print = crc32(charCodes(JSON.stringify(main) + (on("wallpaper") ? wallKey(look.wall) : ""))).toString(16);
         return {
             spec: 3, type: "color", id: THEME_ID, version: VERSION, dewglass: VERSION + "-" + print,
             display: { name: "Dewglass", description: "Made by the Dewglass plugin. Turn the plugin off to remove it.", authors: [{ name: "kkaixzz" }] },
@@ -379,9 +448,13 @@
             var id = selected ? selected.id : null;
             // Distra already applied it before the first screen: applying it again would only flash.
             if (id === OUR_THEME && selected.manifest && selected.manifest.dewglass === manifest.dewglass) {
+                var picture = selected.manifest.main && selected.manifest.main.background;
+                if (picture && picture.url) wallCache[wallKey(look.wall)] = picture.url;
                 themeState = "applied";
                 return;
             }
+            // Distra makes the message list see-through and puts this picture behind it.
+            if (on("wallpaper")) manifest.main.background = { url: wallpaper(look.wall), opacity: 0.9 };
             if (id !== OUR_THEME) store.previousTheme = id;
             api.applyPluginTheme(THEME_ID, manifest);
             themeState = "applied";
@@ -432,10 +505,21 @@
         return style;
     }
 
-    /** The color of thin lines around glass. */
-    function lineColor() { return look.light ? look.edgeSoft : look.edge; }
+    /** The thinnest line the screen can draw. */
+    function hairline() {
+        var sheet = Native().StyleSheet;
+        return sheet && sheet.hairlineWidth || 0.5;
+    }
 
-    /** Shows nothing instead of crashing when something inside it fails. ES5, for Discord's JS engine. */
+    /** `make()` once per look and name. The same objects every time let React skip work while scrolling. */
+    var made = {};
+    function perLook(name, make) {
+        var entry = made[name];
+        if (!entry || entry.version !== look.version) entry = made[name] = { version: look.version, value: make() };
+        return entry.value;
+    }
+
+    /** Shows its fallback instead of crashing when something inside it fails. ES5, for Discord's JS engine. */
     function makeBoundary() {
         var React = ReactLib();
         function SafeArea(props) {
@@ -450,47 +534,57 @@
             attempt("Boundary", function () { if (tell) tell(error); });
         };
         SafeArea.prototype.render = function () {
-            return this.state.failed ? null : this.props.children;
+            return this.state.failed ? this.props.fallback || null : this.props.children;
         };
         return SafeArea;
     }
 
     function onBlurFail(error) {
         blurFailed = true;
-        blurState = "failed, using the fallback";
+        blurState = "failed, using solid surfaces";
         note("Native blur", error);
     }
 
-    /** The glass itself: blur (if there is one), color, a soft shine and a bright edge. */
+    function blurOn() { return !!BlurView && !blurFailed && store.blur !== false; }
+
+    /** The glass itself: blur, one clean color, a soft light from above and a hairline edge. Solid without blur. */
     function Glass(props) {
         var RN = Native();
         var bottom = props.flatBottom ? 0 : props.radius;
         var shape = { borderTopLeftRadius: props.radius, borderTopRightRadius: props.radius, borderBottomLeftRadius: bottom, borderBottomRightRadius: bottom };
-        var blur = !!BlurView && !blurFailed && store.blur !== false;
-        var opacity = Math.max(look.opacity, props.minOpacity || 0);
-        // Blur adds its own body, so the color can be lighter. Without it the color does the work.
-        if (!blur) opacity = Math.min(0.96, opacity + 0.06);
         var outer = fillStyle(shape);
         outer.overflow = "hidden";
         outer.zIndex = -1;
         var edge = fillStyle(shape);
-        edge.borderWidth = 1;
-        edge.borderColor = lineColor();
+        edge.borderWidth = hairline();
+        edge.borderColor = look.edge;
+        if (props.flatBottom) edge.borderBottomWidth = 0;
+        var color = props.blur ? alpha(look.body, Math.max(look.opacity, props.minOpacity || 0)) : look.body;
         return h(RN.View, { pointerEvents: "none", style: outer },
-            blur ? h(Boundary, { key: "blur", onFail: onBlurFail },
+            props.blur ? h(Boundary, { key: "blur", onFail: onBlurFail, fallback: h(RN.View, { style: fillStyle({ backgroundColor: look.body }) }) },
                 h(BlurView, { blurTheme: look.light ? "light" : "dark", blurStyle: "ultra-thin", style: fillStyle() })) : null,
-            h(RN.View, { key: "body", style: fillStyle({ backgroundColor: alpha(look.body, opacity) }) }),
-            h(RN.View, { key: "shine", style: { position: "absolute", top: 0, left: 0, right: 0, height: props.shine || "45%", backgroundColor: look.shine } }),
-            h(RN.View, { key: "edge", style: edge }),
-            h(RN.View, { key: "glint", style: { position: "absolute", top: 0, left: props.radius, right: props.radius, height: 1, backgroundColor: look.glint } })
+            h(RN.View, { key: "body", style: fillStyle({ backgroundColor: color }) }),
+            h(RN.Image, { key: "sheen", source: { uri: sheen() }, resizeMode: "stretch", style: { position: "absolute", top: 0, left: 0, right: 0, width: "100%", height: props.sheen, opacity: look.sheen } }),
+            h(RN.View, { key: "edge", style: edge })
         );
+    }
+
+    /** One shared element per place, so React does not draw the glass again when Discord redraws around it. */
+    function glass(radius, sheenHeight, extra) {
+        var blur = blurOn();
+        return perLook("glass" + radius + (extra ? "sheet" : "") + blur, function () {
+            var props = { key: "dewglass", radius: radius, sheen: sheenHeight, blur: blur };
+            for (var key in extra) props[key] = extra[key];
+            return h(Glass, props);
+        });
     }
 
     /** Backdrop of a sheet. Discord's sheet passes its own style, with the size and position. */
     function SheetGlass(props) {
-        var RN = Native();
-        return h(RN.View, { pointerEvents: "none", style: [props.style, { backgroundColor: "transparent", overflow: "hidden", borderTopLeftRadius: 28, borderTopRightRadius: 28 }] },
-            h(Glass, { radius: 28, flatBottom: true, minOpacity: 0.8, shine: 56 }));
+        return h(Native().View, {
+            pointerEvents: "none",
+            style: [props.style, { backgroundColor: "transparent", overflow: "hidden", borderTopLeftRadius: RADIUS.sheet, borderTopRightRadius: RADIUS.sheet }]
+        }, glass(RADIUS.sheet, 72, { flatBottom: true, minOpacity: 0.84 }));
     }
 
     // ------------------------------------------------------------------
@@ -589,24 +683,26 @@
         var key = style && typeof style === "object" ? style : NO_STYLE;
         var cached = styleCache.get(key);
         if (cached && cached.version === look.version) return cached.style;
-        var made = [style, {
-            backgroundColor: look.light ? "#ffffff" : mix(look.ground, look.body, 0.6),
-            borderBottomWidth: 1,
-            borderColor: lineColor(),
-            borderBottomLeftRadius: 24,
-            borderBottomRightRadius: 24
-        }];
-        styleCache.set(key, { version: look.version, style: made });
-        return made;
+        // Straight across the screen: round corners here would show another color behind them.
+        var styles = [style, { backgroundColor: look.ground, borderBottomWidth: hairline(), borderColor: look.edge }];
+        styleCache.set(key, { version: look.version, style: styles });
+        return styles;
     }
+
+    function edgeStyle() {
+        return perLook("edge", function () { return { borderWidth: hairline(), borderColor: look.edge }; });
+    }
+    var CARD_CORNERS = { borderRadius: RADIUS.card };
+    var CLEAR_INPUT = { backgroundColor: "transparent", borderWidth: 0, borderRadius: RADIUS.input };
 
     function withProps(args, changes) {
         return [Object.assign({}, args[0], changes)].concat(Array.prototype.slice.call(args, 1));
     }
 
+    /** Runs for every message that is drawn, so the store is only searched for once. */
     function currentUserId() {
-        var users = metro.findByStoreName("UserStore");
-        var me = users && users.getCurrentUser();
+        if (!userStore) userStore = metro.findByStoreName("UserStore");
+        var me = userStore && userStore.getCurrentUser();
         return me ? String(me.id) : null;
     }
 
@@ -620,12 +716,8 @@
             var props = args[0];
             // While something is docked above it, Discord animates the corners: keep its own shape then.
             if (!element || !props || props.condensedReason != null || !(props.barWidth > 0) || !barHeight) return undefined;
-            return h(Native().View, {
-                style: {
-                    position: "absolute", width: props.barWidth, height: barHeight, borderRadius: barHeight / 2,
-                    shadowColor: "#000000", shadowOpacity: look.light ? 0.16 : 0.4, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }
-                }
-            }, h(Glass, { radius: barHeight / 2 }));
+            return h(Native().View, { style: { position: "absolute", width: props.barWidth, height: barHeight, borderRadius: barHeight / 2 } },
+                glass(barHeight / 2, "70%"));
         });
 
         hook("tabBar", "Fade under the bar", "after", fromFile(FILES.barShade, "default"), function (args, element) {
@@ -645,9 +737,9 @@
                 return typeof props.onStartShouldSetResponder === "function" && typeof props.onResponderRelease === "function" && typeof props.onLayout === "function";
             }, function (box) {
                 return ReactLib().cloneElement(box, {
-                    style: [box.props.style, { backgroundColor: "transparent", borderWidth: 0, borderRadius: 26 }],
+                    style: [box.props.style, CLEAR_INPUT],
                     // Last in the list, but drawn behind (zIndex -1), so the text field keeps its place and state.
-                    children: [].concat(box.props.children, h(Glass, { key: "dewglass", radius: 26 }))
+                    children: [].concat(box.props.children, glass(RADIUS.input, 36))
                 });
             }, 0);
             return next === element ? undefined : next;
@@ -661,8 +753,8 @@
             var props = args[0];
             if (!props || props.variant === "transparent" || props.border === "none") return undefined;
             return withProps(args, {
-                radius: props.radius == null ? 22 : props.radius,
-                style: [{ borderWidth: 1, borderColor: lineColor() }, props.style]
+                radius: props.radius == null ? RADIUS.card : props.radius,
+                style: [edgeStyle(), props.style]
             });
         });
 
@@ -671,7 +763,7 @@
                 return "accessibilityRole" in props && "accessibilityLabel" in props && Array.isArray(props.style);
             }, function (box) {
                 var trailing = args[0] && args[0].hasTrailingText;
-                return ReactLib().cloneElement(box, { style: [box.props.style, { borderWidth: 1, borderColor: lineColor() }, trailing ? null : { borderRadius: 22 }] });
+                return ReactLib().cloneElement(box, { style: [box.props.style, edgeStyle(), trailing ? null : CARD_CORNERS] });
             }, 0);
             return next === element ? undefined : next;
         });
@@ -683,7 +775,6 @@
             return withProps(args, { backgroundComponent: SheetGlass });
         });
 
-        var tint = null, tintVersion = -1;
         hook("messages", "My messages", "after", function () {
             var rows = metro.findByName("RowManager");
             return rows && rows.prototype && typeof rows.prototype.generate === "function" ? [rows.prototype, "generate"] : null;
@@ -693,11 +784,10 @@
             // Mentions, replies and other plugins have a highlight of their own.
             if (row.backgroundHighlight && row.backgroundHighlight.backgroundColor != null) return undefined;
             if (String(data.message.author.id) !== currentUserId()) return undefined;
-            if (tintVersion !== look.version) {
-                tint = { backgroundColor: Native().processColor(alpha(look.accent, 0.1)), gutterColor: Native().processColor(alpha(look.accent, 0.7)) };
-                tintVersion = look.version;
-            }
-            row.backgroundHighlight = Object.assign({}, row.backgroundHighlight, tint);
+            row.backgroundHighlight = Object.assign({}, row.backgroundHighlight, perLook("message", function () {
+                var color = Native().processColor;
+                return { backgroundColor: color(look.mine), gutterColor: color(alpha(look.accent, 0.75)) };
+            }));
             return row;
         });
     }
@@ -705,27 +795,27 @@
     function removeHooks() {
         unpatches.splice(0).reverse().forEach(function (unpatch) { attempt("Remove patch", unpatch); });
         Object.keys(hooks).forEach(function (label) { hooks[label].state = "off"; });
+        made = {};
+        styleCache = new WeakMap();
+        userStore = null;
     }
 
     // ------------------------------------------------------------------
     // Layer 3: launch screen
 
-    function LaunchArt() {
+    /** `enter` goes from 0 to 1 while the drop and the name settle in. */
+    function LaunchArt(props) {
         var RN = Native();
-        return h(RN.View, { style: fillStyle({ alignItems: "center", justifyContent: "center", backgroundColor: look.wall[0] }) },
+        var settle = { alignItems: "center", opacity: props.enter, transform: [{ scale: props.enter.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) }] };
+        return h(RN.View, { style: fillStyle({ alignItems: "center", justifyContent: "center", backgroundColor: look.ground }) },
             h(RN.Image, { key: "wall", source: { uri: wallpaper(look.wall) }, resizeMode: "stretch", style: fillStyle({ width: "100%", height: "100%" }) }),
-            // A drop of water: three round corners and one sharp one, turned upright.
-            h(RN.View, {
-                key: "drop",
-                style: {
-                    width: 112, height: 112, borderRadius: 56, borderTopLeftRadius: 10, transform: [{ rotate: "45deg" }], overflow: "hidden",
-                    backgroundColor: alpha(look.accent, 0.28), borderWidth: 1.5, borderColor: alpha("#ffffff", 0.6)
-                }
-            },
-                h(RN.View, { key: "light", style: { position: "absolute", left: 16, top: 16, width: 40, height: 40, borderRadius: 20, backgroundColor: alpha("#ffffff", 0.3) } }),
-                h(RN.View, { key: "spark", style: { position: "absolute", right: 24, bottom: 22, width: 12, height: 12, borderRadius: 6, backgroundColor: alpha("#ffffff", 0.75) } })
-            ),
-            h(RN.Text, { key: "name", allowFontScaling: false, style: { marginTop: 40, fontSize: 28, fontWeight: "700", letterSpacing: 0.5, color: look.text } }, "Dewglass")
+            h(RN.Animated.View, { key: "mark", style: settle },
+                // A drop of water: three round corners and one sharp one, turned upright.
+                h(RN.View, {
+                    key: "drop",
+                    style: { width: 84, height: 84, borderRadius: 42, borderTopLeftRadius: 8, transform: [{ rotate: "45deg" }], overflow: "hidden", backgroundColor: look.button }
+                }, h(RN.Image, { key: "light", source: { uri: sheen() }, resizeMode: "stretch", style: fillStyle({ width: "100%", height: "100%", opacity: 0.4 }) })),
+                h(RN.Text, { key: "name", allowFontScaling: false, style: { marginTop: 32, fontSize: 24, fontWeight: "600", color: look.text } }, "Dewglass"))
         );
     }
 
@@ -735,7 +825,14 @@
         var RN = Native();
         var visible = React.useState(true);
         var fade = React.useState(function () { return new RN.Animated.Value(1); })[0];
+        var enter = React.useState(function () { return new RN.Animated.Value(0); })[0];
         React.useEffect(function () {
+            try {
+                RN.Animated.timing(enter, { toValue: 1, duration: LAUNCH_ENTER_MS, useNativeDriver: true }).start();
+            } catch (e) {
+                note("Launch animation", e);
+                attempt("Launch animation", function () { enter.setValue(1); });
+            }
             var fading = setTimeout(function () {
                 attempt("Launch fade", function () {
                     RN.Animated.timing(fade, { toValue: 0, duration: LAUNCH_FADE_MS, useNativeDriver: true }).start();
@@ -745,7 +842,7 @@
             var gone = setTimeout(function () {
                 if (launch.state === "showing") launch.state = "shown and closed";
                 visible[1](false);
-            }, LAUNCH_SHOW_MS + LAUNCH_FADE_MS + 50);
+            }, LAUNCH_SHOW_MS + LAUNCH_FADE_MS + 30);
             return function () {
                 clearTimeout(fading);
                 clearTimeout(gone);
@@ -755,7 +852,7 @@
         return h(React.Fragment, null,
             h(React.Fragment, { key: "discord" }, props.children),
             show ? h(Boundary, { key: "dewglass", onFail: function (error) { launch.state = "failed"; note("Launch screen", error); } },
-                h(RN.Animated.View, { pointerEvents: "none", style: fillStyle({ opacity: fade, zIndex: 9999 }) }, h(LaunchArt))) : null
+                h(RN.Animated.View, { pointerEvents: "none", style: fillStyle({ opacity: fade, zIndex: 9999 }) }, h(LaunchArt, { enter: enter }))) : null
         );
     }
 
@@ -801,7 +898,7 @@
                 var found = byPath(FILES.blur);
                 return found && found.default;
             }) || null;
-            blurState = BlurView ? "found" : "not found, using the fallback";
+            blurState = BlurView ? "found" : "not found, using solid surfaces";
             installHooks();
             applyTheme();
         } catch (e) {
@@ -892,9 +989,21 @@
         }, 500);
     }
 
+    /**
+     * Distra also starts plugins while Discord is already open: after installing, updating or turning them
+     * on. A new launch wrapper would then restart Discord's whole UI, so it waits for the next start.
+     */
+    function startedWithDiscord() {
+        var fresh = store.version === VERSION && store.stopped !== true;
+        store.version = VERSION;
+        store.stopped = false;
+        return fresh;
+    }
+
     function onLoad() {
         loadedAt = Date.now();
         defaults(false);
+        var withDiscord = startedWithDiscord();
         if (store.booting === true && store.enabled) store.safeMode = true;
         store.booting = false;
         if (!store.enabled || store.safeMode) {
@@ -903,10 +1012,12 @@
         }
         watchBoot();
         start();
-        if (running) armLaunch();
+        if (running && withDiscord) armLaunch();
+        else launch.state = "shows from the next start";
     }
 
     function onUnload() {
+        store.stopped = true;
         markStable();
         stop();
         launch.armed = false;
@@ -948,7 +1059,7 @@
         // While Dewglass is off, this page still needs its colors for the preview.
         var view = running ? look : buildLook();
         var light = running && store.areas.colors ? view.light : attempt("Theme", function () { return metro.findByStoreName("ThemeStore").theme === "light"; });
-        var text = light ? "#10192a" : "#f4f7fb", faint = light ? "#4d586b" : "#a9b4c4";
+        var text = light ? "#10192a" : "#f4f7fb", faint = light ? "#4a566a" : "#aab5c6";
 
         function change(action) {
             return function (value) {
@@ -975,15 +1086,16 @@
             return h(RN.TouchableOpacity, {
                 key: key, onPress: onPress, accessibilityRole: "button", accessibilityLabel: title, accessibilityState: { selected: chosen },
                 style: {
-                    flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, paddingHorizontal: 14, borderRadius: 20, borderWidth: chosen ? 2 : 1,
-                    borderColor: chosen ? view.accent : alpha(faint, 0.45), backgroundColor: alpha(faint, 0.12)
+                    flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, paddingHorizontal: 16, borderRadius: 22, borderWidth: 1.5,
+                    borderColor: chosen ? view.accent : "transparent", backgroundColor: alpha(faint, chosen ? 0.18 : 0.12)
                 }
             },
-                color ? h(RN.View, { key: "dot", style: { width: 16, height: 16, borderRadius: 8, borderWidth: 1, borderColor: alpha(faint, 0.6), backgroundColor: color } }) : null,
-                h(RN.Text, { key: "title", style: { color: text, fontSize: 14, fontWeight: chosen ? "700" : "500" } }, title));
+                color ? h(RN.View, { key: "dot", style: { width: 16, height: 16, borderRadius: 8, backgroundColor: color } }) : null,
+                // The same weight either way, so chips do not change their width when chosen.
+                h(RN.Text, { key: "title", style: { color: text, fontSize: 14, fontWeight: "600" } }, title));
         }
         function choices(key, title, items, extra) {
-            return h(RN.View, { key: key, style: { gap: 10 } }, heading("title", title),
+            return h(RN.View, { key: key, style: { gap: 12 } }, heading("title", title),
                 h(RN.View, { key: "items", style: { flexDirection: "row", flexWrap: "wrap", gap: 8 } }, items), extra || null);
         }
 
@@ -1018,11 +1130,11 @@
             group("main", undefined, [
                 toggle("enabled", "Dewglass", "Turn everything on or off", store.enabled && !store.safeMode, function (value) { setEnabled(value); redraw(); })
             ]),
-            h(RN.View, { key: "preview", style: { height: 132, borderRadius: 24, overflow: "hidden", justifyContent: "center", padding: 20, backgroundColor: view.wall[0] } },
+            h(RN.View, { key: "preview", style: { height: 144, borderRadius: RADIUS.card, overflow: "hidden", justifyContent: "flex-end", padding: 12, backgroundColor: view.ground } },
                 h(RN.Image, { key: "wall", source: { uri: wallpaper(view.wall) }, resizeMode: "stretch", style: fillStyle({ width: "100%", height: "100%" }) }),
-                h(RN.View, { key: "card", style: { borderRadius: 22, borderWidth: 1, borderColor: view.edge, backgroundColor: view.fill, padding: 16, gap: 4 } },
-                    h(RN.Text, { key: "name", style: { color: view.text, fontSize: 16, fontWeight: "700" } }, preset().title),
-                    h(RN.Text, { key: "glass", style: { color: view.accentText, fontSize: 14, fontWeight: "600" } }, "Glass " + store.strength + "%"))),
+                h(RN.View, { key: "card", style: { borderRadius: RADIUS.control, borderWidth: hairline(), borderColor: view.edge, backgroundColor: alpha(view.body, view.opacity), paddingHorizontal: 16, paddingVertical: 12, gap: 2 } },
+                    h(RN.Text, { key: "name", style: { color: view.text, fontSize: 16, fontWeight: "600" } }, preset().title),
+                    h(RN.Text, { key: "glass", style: { color: view.accentText, fontSize: 14, fontWeight: "500" } }, "Glass " + store.strength + "%"))),
             choices("presets", "Preset", Object.keys(PRESETS).map(function (id) {
                 return chip(id, PRESETS[id].title, store.preset === id, change(function () {
                     store.preset = id;
@@ -1033,23 +1145,23 @@
             })),
             choices("strength", "Glass strength", [0, 25, 60, 80, 100].map(function (value) {
                 return chip("s" + value, value + "%", store.strength === value, change(function () { store.strength = value; }));
-            }), hint("hint", "Higher is more see-through.")),
+            }), hint("hint", "Higher is more see-through. Needs native blur: without it, surfaces are solid.")),
             choices("tint", "Glass tint", TINTS.map(function (tint) {
-                return chip(tint[1], tint[1], store.tint === tint[0], change(function () { store.tint = tint[0]; }), tint[0] || preset().tint);
+                return chip(tint[1], tint[1], store.tint === tint[0], change(function () { store.tint = tint[0]; }), tint[0] || preset().accent);
             })),
-            choices("accent", "Accent color", [chip("preset", "Preset", !store.accent, pickAccent(""), preset().accent)].concat(ACCENTS.map(function (color) {
-                return chip(color, color, store.accent === color, pickAccent(color), color);
+            choices("accent", "Accent color", [chip("preset", "From preset", !store.accent, pickAccent(""), preset().accent)].concat(ACCENTS.map(function (accent) {
+                return chip(accent[0], accent[1], store.accent === accent[0], pickAccent(accent[0]), accent[0]);
             })), h(RN.TextInput, {
                 key: "hex", value: accentText[0], onChangeText: accentText[1], onSubmitEditing: saveAccent, onBlur: saveAccent, placeholder: "Your own, like #4cc2ff", placeholderTextColor: faint,
                 autoCorrect: false, autoCapitalize: "none", maxLength: 7, returnKeyType: "done", keyboardAppearance: light ? "light" : "dark",
-                style: { color: text, fontSize: 16, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: alpha(faint, 0.45), paddingHorizontal: 14, paddingVertical: 10 }
+                style: { color: text, fontSize: 16, minHeight: 48, borderRadius: RADIUS.control, backgroundColor: alpha(faint, 0.12), paddingHorizontal: 16, paddingVertical: 12 }
             })),
             group("areas", "Areas", AREAS.map(function (area) {
                 return toggle(area[0], area[1], area[2], store.areas[area[0]] !== false, change(function (value) { store.areas[area[0]] = value; }));
             })),
             group("extras", "Extras", [
                 toggle("blur", "Native blur", "Real blur behind glass. Turn it off if scrolling is not smooth.", store.blur !== false, change(function (value) { store.blur = value; })),
-                toggle("launch", "Launch screen", "Shown for a moment when Discord starts", store.launchScreen !== false, change(function (value) { store.launchScreen = value; }))
+                toggle("launch", "Launch screen", "Shown for a second when Discord starts", store.launchScreen !== false, change(function (value) { store.launchScreen = value; }))
             ]),
             group("actions", undefined, [
                 row("reload", "Reload Discord", "Finishes changes on screens that are already open", reloadDiscord),

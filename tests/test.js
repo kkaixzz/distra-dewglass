@@ -19,6 +19,7 @@ const P = {
     blur: "modules/visual_effect_view/native/VisualEffectView.tsx",
     index: "design/native.tsx"
 };
+const PRESETS = ["dew", "dusk", "moss", "ember", "ink", "frost"];
 
 // ---- A very small React ----
 function Component(props) { this.props = props; } // a plain function, as in the real React
@@ -176,12 +177,14 @@ function boot(opt = {}) {
     const discord = opt.discord || makeDiscord(opt);
     (opt.missing || []).forEach(p => delete discord.files[p]);
     const patcher = makePatcher();
-    const store = opt.store || {};
+    // Unless a test says otherwise, this version has already run once before.
+    const store = opt.store || { version: manifest.version };
     const listeners = new Set();
+    const lookups = {};
     const reg = { calls: 0, setWrapperComponentProvider(p) { reg.calls++; reg.provider = p; } };
     const RN = {
-        View: "View", Text: "Text", Image: "Image", ScrollView: "ScrollView", TextInput: "TextInput", TouchableOpacity: "Touchable", processColor: c => "n" + c,
-        Animated: { View: "AnimatedView", Value: class { constructor(v) { this.v = v; } }, timing: () => ({ start() { if (opt.animationFails) throw new Error("no animation"); } }) },
+        View: "View", Text: "Text", Image: "Image", ScrollView: "ScrollView", TextInput: "TextInput", TouchableOpacity: "Touchable", processColor: c => "n" + c, StyleSheet: { hairlineWidth: 0.33 },
+        Animated: { View: "AnimatedView", Value: class { constructor(v) { this.v = v; } setValue(v) { this.v = v; } interpolate() { return this; } }, timing: value => ({ start() { if (opt.animationFails) throw new Error("no animation"); value.animated = true; } }) },
         AppRegistry: opt.noRegistry ? {} : reg,
         AppState: { currentState: opt.appState || "active", addEventListener: (n, f) => { listeners.add(f); return { remove: () => listeners.delete(f) }; } }
     };
@@ -205,7 +208,7 @@ function boot(opt = {}) {
         metro: {
             common: { React, ReactNative: RN, clipboard: { setString: t => copied.push(t) } },
             findByName: n => n === "RowManager" && !opt.noRows ? discord.RowManager : undefined,
-            findByStoreName: n => n === "UserStore" ? { getCurrentUser: () => discord.me } : n === "ThemeStore" ? { theme: "darker" } : undefined,
+            findByStoreName: n => { lookups[n] = (lookups[n] || 0) + 1; return n === "UserStore" ? { getCurrentUser: () => discord.me } : n === "ThemeStore" ? { theme: "darker" } : undefined; },
             findByProps: (...p) => opt.noSettingsUi ? undefined : p.includes("TableSwitchRow") ? discord.switches : discord.rows
         }
     };
@@ -213,7 +216,7 @@ function boot(opt = {}) {
     const plugin = new Function("globalThis", "setTimeout", "clearTimeout", "Date", "fetch", "XMLHttpRequest", "WebSocket", "return vendetta=>{return " + code + "\n}")(
         G, time.setTimeout, time.clearTimeout, FakeDate, ...Array(3).fill(() => { throw new Error("network used"); }))(vendetta);
     plugin.onLoad();
-    const env = { plugin, store, time, discord, patcher, state, reg, listeners, toasts, copied, G, files: discord.files };
+    const env = { plugin, store, time, discord, patcher, state, reg, listeners, lookups, toasts, copied, G, files: discord.files };
     env.settings = () => mount(createElement(plugin.settings, {}));
     env.status = () => { const s = env.settings(); return Object.fromEntries(all(s.tree, n => n.type === "Row").map(n => [n.props.label, n.props.subLabel])); };
     env.press = (label, value) => {
@@ -221,12 +224,15 @@ function boot(opt = {}) {
         assert(node, "no control " + label);
         (node.props.onValueChange || node.props.onPress)(value);
     };
+    env.theme = () => env.state.installed["plugin:dewglass"].manifest.main;
+    env.bar = () => mount(createElement(env.files[P.bar].default, { barWidth: 300 })).tree;
     return env;
 }
 /** Every function a patch could touch, to prove that turning off brings the originals back. */
 const originals = d => [d.files[P.bar].default.type, d.files[P.shade].default.type, d.files[P.chat].default.type, d.files[P.header].Header.type, d.files[P.card].Card, d.files[P.group].TableRowGroup, d.files[P.sheet].BottomSheet, d.RowManager.prototype.generate];
 const row = (env, author = "1", more = {}) => new env.discord.RowManager().generate({ rowType: 1, message: { author: { id: author } }, ...more });
 const glassIn = tree => all(tree, n => n.type === "View" && flat(n.props.style).zIndex === -1);
+const bodyOf = tree => flat(all(glassIn(tree), n => n.key === "body")[0].props.style).backgroundColor;
 
 let passed = 0, failed = 0;
 function test(name, fn) { try { fn(); passed++; console.log("ok   " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n     " + (e && e.stack || e).split("\n").slice(0, 4).join("\n     ")); } }
@@ -253,7 +259,7 @@ test("starts by itself and hooks every area", () => {
     assert(!("Error" in s));
 });
 test("floating bar becomes a glass pill with native blur", () => {
-    const env = boot(), out = mount(createElement(env.files[P.bar].default, { barWidth: 300 })).tree;
+    const out = boot().bar();
     assert.equal(flat(out.props.style).width, 300);
     assert.equal(flat(out.props.style).height, 56);
     assert.equal(glassIn(out).length, 1);
@@ -277,23 +283,26 @@ test("chat input gets glass, and the text field keeps its place and touch handle
     assert.equal(glassIn(box).length, 1);
     assert(glassIn(box).every(n => n.props.pointerEvents === "none"));
 });
-test("headers are rounded, with one stable style object", () => {
+test("headers are flat with a hairline, with one stable style object", () => {
     const env = boot(), call = () => env.files[P.header].Header.type({ navigation: 1 }).props.style[1];
-    assert.equal(flat(call()).borderBottomLeftRadius, 24);
+    assert.equal(flat(call()).borderBottomLeftRadius, undefined);
+    assert.equal(flat(call()).borderBottomWidth, 0.33);
     assert.equal(call(), call());
 });
-test("cards and settings groups get edges and rounder corners", () => {
-    const env = boot();
-    assert.equal(flat(env.files[P.card].Card({}).props.style).borderRadius, 22);
+test("cards and settings groups share one corner radius and hairline edges", () => {
+    const env = boot(), card = flat(env.files[P.card].Card({}).props.style);
+    assert.equal(card.borderRadius, 20);
+    assert.equal(card.borderWidth, 0.33);
     assert.equal(flat(env.files[P.card].Card({ radius: 8 }).props.style).borderRadius, 8);
     assert.equal(flat(env.files[P.card].Card({ border: "none" }).props.style).borderWidth, undefined);
     const out = env.files[P.group].TableRowGroup({ title: "T", children: "x" });
     const box = all(out, n => "accessibilityLabel" in n.props)[0];
-    assert.equal(flat(box.props.style).borderRadius, 22);
+    assert.equal(flat(box.props.style).borderRadius, 20);
+    assert.equal(flat(box.props.style).borderColor, card.borderColor);
 });
 test("a component copied into the design index is patched too, once", () => {
     const env = boot({ hubCopy: true }), out = env.files[P.index].Card({});
-    assert.equal(flat(out.props.style).borderRadius, 22);
+    assert.equal(flat(out.props.style).borderRadius, 20);
     assert.equal(all(boot().files[P.index].Card({}), n => n.props.style.length === 3).length, 1);
     env.plugin.onUnload();
     assert.equal(flat(env.files[P.index].Card({}).props.style).borderRadius, undefined);
@@ -312,64 +321,125 @@ test("only my own messages are tinted, and other highlights win", () => {
     assert.equal(row(env, "1", { highlight: { backgroundColor: 5 } }).backgroundHighlight.backgroundColor, 5);
     assert.equal(new env.discord.RowManager().generate({ rowType: 2 }).backgroundHighlight, undefined);
 });
-test("wallpaper is a valid picture made on the device", () => {
-    const env = boot(), url = env.state.installed["plugin:dewglass"].manifest.main.background.url;
+
+// ---- Pictures ----
+function readPng(url) {
     const png = Buffer.from(url.split(",")[1], "base64");
     assert.equal(png.slice(0, 8).toString("hex"), "89504e470d0a1a0a");
-    let at = 8, data;
+    let at = 8, data, width, height, channels;
     while (at < png.length) {
         const n = png.readUInt32BE(at), type = png.slice(at + 4, at + 8).toString();
+        if (type === "IHDR") { width = png.readUInt32BE(at + 8); height = png.readUInt32BE(at + 12); channels = png[at + 17] === 6 ? 4 : 3; }
         if (type === "IDAT") data = png.slice(at + 8, at + 8 + n);
         if (zlib.crc32) assert.equal(png.readUInt32BE(at + 8 + n), zlib.crc32(png.slice(at + 4, at + 8 + n)));
         at += n + 12;
     }
-    assert.equal(zlib.inflateSync(data).length, 64 * (30 * 3 + 1));
+    const px = zlib.inflateSync(data);
+    assert.equal(px.length, height * (width * channels + 1));
+    return { width, height, at: (x, y) => [...px.slice(y * (width * channels + 1) + 1 + x * channels, y * (width * channels + 1) + 1 + (x + 1) * channels)] };
+}
+test("wallpaper is a valid, smooth picture made on the device", () => {
+    for (const preset of PRESETS) {
+        const pic = readPng(boot({ store: { preset } }).theme().background.url);
+        assert.deepEqual([pic.width, pic.height], [60, 130]);
+        for (let y = 1; y < 130; y++) for (let x = 1; x < 60; x++) {
+            const here = pic.at(x, y), left = pic.at(x - 1, y), up = pic.at(x, y - 1);
+            here.forEach((v, i) => assert(Math.abs(v - left[i]) <= 5 && Math.abs(v - up[i]) <= 5, preset + " has a visible step at " + x + "," + y));
+        }
+    }
 });
+test("the light on glass fades out to nothing, without a hard edge", () => {
+    const pic = readPng(all(boot().bar(), n => n.type === "Image")[0].props.source.uri);
+    let last = 255;
+    for (let y = 0; y < pic.height; y++) { const a = pic.at(0, y)[3]; assert(a <= last && last - a < 14); last = a; }
+    assert.equal(last, 0);
+});
+
+// ---- Colors ----
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const opacityOf = h => h.length > 7 ? parseInt(h.slice(7), 16) / 255 : 1;
+const lum = c => c.map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const cover = (under, top) => rgb(top).map((v, i) => v * opacityOf(top) + under[i] * (1 - opacityOf(top)));
 test("theme values are all plain colors", () => {
-    for (const id of ["dew", "dusk", "moss", "ember", "ink", "frost"]) {
-        const m = boot({ store: { preset: id } }).state.installed["plugin:dewglass"].manifest.main;
+    for (const id of PRESETS) {
+        const m = boot({ store: { preset: id } }).theme();
         for (const v of [...Object.values(m.raw), ...Object.values(m.semantic)]) assert(/^#[0-9a-f]{6}([0-9a-f]{2})?$/.test(v), v);
         assert.equal(m.type, id === "frost" ? "light" : "dark");
     }
 });
-test("text stays readable on the glass and the wallpaper, in every preset and strength", () => {
-    const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-    const lum = c => c.map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-    let worst = 99;
-    for (const id of ["dew", "dusk", "moss", "ember", "ink", "frost"]) for (const strength of [0, 25, 60, 80, 100]) {
-        const m = boot({ store: { preset: id, strength } }).state.installed["plugin:dewglass"].manifest.main;
-        const png = Buffer.from(m.background.url.split(",")[1], "base64");
-        const px = zlib.inflateSync(png.slice(41, png.length - 16));
-        const text = rgb(m.type === "light" ? "#10192a" : "#f4f7fb");
-        const fill = m.semantic.MOBILE_CHATINPUT_BACKGROUND_DEFAULT, a = parseInt(fill.slice(7), 16) / 255;
-        for (let y = 0; y < 64; y += 3) for (let x = 0; x < 30; x += 3) {
-            const o = y * 91 + 1 + x * 3, wall = [px[o], px[o + 1], px[o + 2]];
-            const onGlass = rgb(fill).map((v, i) => v * a + wall[i] * (1 - a));
-            worst = Math.min(worst, ratio(text, wall), ratio(text, onGlass));
+test("surfaces Discord draws without blur are solid, so nothing shows through", () => {
+    for (const id of PRESETS) for (const [name, v] of Object.entries(boot({ store: { preset: id, strength: 100 } }).theme().semantic))
+        if (/BACKGROUND/.test(name) && !/^MESSAGE_/.test(name)) assert.equal(v.length, 7, name + " " + v);
+});
+test("text stays readable on every surface, the wallpaper and the glass, in every preset, strength, tint and accent", () => {
+    let worst = [99], glassWorst = [99];
+    const check = (value, name) => { if (value < worst[0]) worst = [value, name]; };
+    const accents = ["", "#4cc2ff", "#b69cff", "#5fd9a6", "#ff9d6c", "#ff7fa8", "#ffd25e", "#000080", "#ffffff"], tints = ["", "#ffffff", "#7fc4ff", "#b8a2ff", "#ff9dbf", "#8fe3c0", "#ffcf8a"];
+    for (const preset of PRESETS) {
+        const looks = [...accents.map(accent => ({ accent })), ...tints.map(tint => ({ tint })), ...[0, 25, 80, 100].map(strength => ({ strength }))];
+        for (const more of looks) {
+            const env = boot({ store: { preset, ...more } }), m = env.theme(), s = m.semantic, name = preset + " " + JSON.stringify(more);
+            const pic = readPng(m.background.url), light = m.type === "light";
+            // Main text, Discord's fainter grey text, and links.
+            const inks = { text: rgb(light ? "#10192a" : "#f4f7fb"), faint: rgb(light ? "#4a566a" : m.raw.NEUTRAL_24), link: rgb(s.TEXT_LINK) };
+            const glass = bodyOf(env.bar());
+            for (const [ink, color] of Object.entries(inks)) {
+                for (const surface of ["TABLEROW_BACKGROUND_DEFAULT", "TABLEROW_BACKGROUND_PRESSED", "MOBILE_ACTIONSHEET_BACKGROUND", "MOBILE_FLOATINGBAR_BACKGROUND"]) check(ratio(color, rgb(s[surface])), name + " " + ink + " on " + surface);
+                for (let y = 0; y < 130; y += 5) for (let x = 0; x < 60; x += 5) {
+                    const wall = pic.at(x, y);
+                    check(ratio(color, wall), name + " " + ink + " on wallpaper");
+                    check(ratio(color, cover(wall, s.MESSAGE_MENTIONED_BACKGROUND_DEFAULT)), name + " " + ink + " on a mention");
+                    check(ratio(color, cover(wall, glass)), name + " " + ink + " on glass");
+                }
+            }
+            // Glass over the worst case: a white (or black) picture right behind it.
+            const hard = ratio(inks.text, cover(light ? [0, 0, 0] : [255, 255, 255], glass));
+            if (hard < glassWorst[0]) glassWorst = [hard, name];
+            check(ratio([255, 255, 255], rgb(s.CONTROL_PRIMARY_BACKGROUND_DEFAULT)), name + " button");
         }
-        // Glass over a worst case: a white (or black) picture right behind it.
-        const behind = m.type === "light" ? 0 : 255;
-        assert(ratio(text, rgb(fill).map(v => v * Math.min(0.96, a + 0.06) + behind * (1 - Math.min(0.96, a + 0.06)))) > 3, id + strength);
-        assert(ratio(rgb("#ffffff"), rgb(m.semantic.CONTROL_PRIMARY_BACKGROUND_DEFAULT)) >= 4.5, id + " button");
     }
-    assert(worst >= 4.5, "worst contrast " + worst.toFixed(2));
+    console.log("     lowest contrast " + worst[0].toFixed(2) + " (" + worst[1] + "), glass over a white or black picture " + glassWorst[0].toFixed(2) + " (" + glassWorst[1] + ")");
+    assert(worst[0] >= 4.5, "worst contrast " + worst);
+    assert(glassWorst[0] >= 3, "worst on glass " + glassWorst);
+});
+
+// ---- Scrolling ----
+test("drawing again reuses the same glass, until a setting changes", () => {
+    const env = boot(), glass = () => env.files[P.bar].default.type({ barWidth: 300 }).props.children;
+    const first = glass();
+    assert.equal(glass(), first);
+    env.press("Ember"); env.time.tick(300);
+    assert.notEqual(glass(), first);
+});
+test("many messages need one store lookup and share one tint", () => {
+    const env = boot(), first = row(env);
+    for (let i = 0; i < 500; i++) row(env, i % 2 ? "1" : "2");
+    assert.equal(env.lookups.UserStore, 1);
+    assert.equal(row(env).backgroundHighlight.backgroundColor, first.backgroundHighlight.backgroundColor);
+});
+test("switching accounts moves the tint to the new account", () => {
+    const env = boot(); row(env);
+    env.discord.me.id = "2";
+    assert(row(env, "2").backgroundHighlight);
+    assert.equal(row(env, "1").backgroundHighlight, undefined);
 });
 
 // ---- Launch screen ----
 const launch = env => mount(createElement(env.reg.provider({ rootTag: 1 }), {}, createElement("Discord", {})));
-test("launch screen shows, never takes touches and goes away", () => {
+test("launch screen shows, never takes touches and is gone in about a second", () => {
     const env = boot(), m = launch(env);
     assert(texts(m.tree).includes("Dewglass"));
     assert.equal(all(m.tree, n => n.type === "AnimatedView")[0].props.pointerEvents, "none");
     assert.equal(all(m.tree, n => n.type === "Discord").length, 1);
-    env.time.tick(1800); m.render();
+    env.time.tick(1050); m.render();
     assert(!texts(m.tree).includes("Dewglass"));
     assert.equal(all(m.tree, n => n.type === "Discord").length, 1);
 });
-test("launch screen goes away when the animation breaks", () => {
+test("launch screen is fully drawn and still goes away when the animation breaks", () => {
     const env = boot({ animationFails: true }), m = launch(env);
-    env.time.tick(1800); m.render();
+    assert.equal(all(m.tree, n => n.key === "mark")[0].props.style.opacity.v, 1);
+    env.time.tick(1050); m.render();
     assert(!texts(m.tree).includes("Dewglass"));
 });
 test("launch wrapper stays the same for the first screen and is not used for others", () => {
@@ -379,10 +449,19 @@ test("launch wrapper stays the same for the first screen and is not used for oth
     assert.equal(env.reg.provider({ rootTag: 1 }), first);
 });
 test("no launch screen when off, when enabled late, or without the wrapper", () => {
-    assert.equal(boot({ store: { launchScreen: false } }).reg.calls, 0);
+    assert.equal(boot({ store: { version: manifest.version, launchScreen: false } }).reg.calls, 0);
     const late = boot(); late.time.tick(20000);
     assert.equal(late.reg.provider({ rootTag: 1 }), null);
     assert.equal(boot({ noRegistry: true }).status()["Launch screen"], "not available");
+});
+test("installing, updating or turning on while Discord is open never touches the live screen", () => {
+    for (const store of [{}, { version: "1.0.0" }, { version: manifest.version, stopped: true }]) {
+        const env = boot({ store });
+        assert.equal(env.reg.calls, 0);
+        assert.equal(env.status()["Launch screen"], "shows from the next start");
+        env.time.tick(9000);
+        assert.equal(boot({ store }).reg.calls, 1, "the next start shows it");
+    }
 });
 
 // ---- Off, on and reset ----
@@ -402,6 +481,7 @@ test("turning off restores every function and the old theme, and on works again"
 });
 test("unloading the plugin restores everything and leaves no timers", () => {
     const discord = makeDiscord(), before = originals(discord), env = boot({ discord });
+    env.press("Dusk"); // a change that is still waiting to be applied
     env.plugin.onUnload();
     originals(discord).forEach((f, i) => assert.equal(f, before[i]));
     assert.equal(env.state.selected, null);
@@ -452,7 +532,7 @@ test("a crash while starting leads to safe mode with nothing changed", () => {
     originals(discord).forEach((f, i) => assert.equal(f, before[i]));
     assert.equal(second.state.selected, null);
     assert.equal(second.reg.calls, 0);
-    assert.equal(second.status()["Dewglass 1.0.0"], "Safe mode");
+    assert.equal(second.status()["Dewglass " + manifest.version], "Safe mode");
     const third = boot({ store });
     assert.equal(third.patcher.active(), 0, "safe mode stays until the person leaves it");
     third.press("Start Dewglass again");
@@ -480,10 +560,10 @@ for (const [name, file] of Object.entries(P)) test("works without " + name, () =
     assert.equal(env.state.selected, "plugin:dewglass");
     assert(Object.values(s).filter(v => String(v).startsWith("hooked")).length >= 7);
     if (name === "blur") {
-        const tree = mount(createElement(env.files[P.bar].default, { barWidth: 300 })).tree;
-        assert.equal(s["Native blur"], "not found, using the fallback");
+        const tree = env.bar();
+        assert.equal(s["Native blur"], "not found, using solid surfaces");
         assert.equal(all(tree, n => n.type === "NativeBlur").length, 0);
-        assert.equal(glassIn(tree).length, 1);
+        assert.equal(bodyOf(tree).length, 7, "solid without blur");
     }
     if (name === "constants") assert.equal(env.files[P.bar].default.type({ barWidth: 300 }).type, "Masked");
 });
@@ -526,26 +606,26 @@ test("an area that keeps failing is switched off, and Discord's own result stays
     assert.equal(env.status()["My messages"], "switched off after errors");
     assert.equal(row(env).backgroundHighlight, undefined);
 });
-test("native blur that crashes falls back to plain glass", () => {
+test("native blur that crashes falls back to a solid surface at once", () => {
     const discord = makeDiscord(); discord.files[P.blur].default = () => { throw new Error("no view"); };
-    const env = boot({ discord }), draw = () => mount(createElement(env.files[P.bar].default, { barWidth: 300 })).tree;
-    assert.equal(glassIn(draw()).length, 1);
-    assert.equal(glassIn(draw()).length, 1);
-    assert.equal(env.status()["Native blur"], "failed, using the fallback");
+    const env = boot({ discord }), first = env.bar();
+    assert.equal(all(glassIn(first), n => flat(n.props.style).backgroundColor && flat(n.props.style).backgroundColor.length === 7).length, 1, "solid layer in place of the blur");
+    assert.equal(bodyOf(env.bar()).length, 7);
+    assert.equal(env.status()["Native blur"], "failed, using solid surfaces");
 });
-test("damaged settings are repaired", () => {
+test("damaged settings are repaired, and settings from 1.0.0 are kept", () => {
     const env = boot({ store: { preset: "nope", strength: "high", areas: 5, accent: 12, enabled: "yes" } });
     assert.deepEqual([env.store.preset, env.store.strength, env.store.accent, env.store.enabled], ["dew", 60, "", true]);
+    const old = boot({ store: { preset: "moss", strength: 80, tint: "#ff9dbf", accent: "#ffd25e", enabled: true, blur: false, areas: { sheets: false } } }).store;
+    assert.deepEqual([old.preset, old.strength, old.tint, old.accent, old.blur, old.areas.sheets], ["moss", 80, "#ff9dbf", "#ffd25e", false, false]);
 });
 
 // ---- Settings page ----
 test("presets, strength, tint and accent change the look", () => {
-    const env = boot(), theme = () => env.state.installed["plugin:dewglass"].manifest.main, start = JSON.stringify(theme());
-    env.press("Ember"); env.time.tick(300);
-    const ember = JSON.stringify(theme()); assert.notEqual(ember, start);
-    for (const label of ["100%", "Rose", "#5fd9a6"]) { const was = JSON.stringify(theme()); env.press(label); env.time.tick(300); assert.notEqual(JSON.stringify(theme()), was, label); }
+    const env = boot(), seen = () => JSON.stringify(env.theme()) + bodyOf(env.bar());
+    for (const label of ["Ember", "100%", "Rose", "Jade"]) { const was = seen(); env.press(label); env.time.tick(300); assert.notEqual(seen(), was, label); }
     env.press("Frost (light)"); env.time.tick(300);
-    assert.equal(theme().type, "light");
+    assert.equal(env.theme().type, "light");
 });
 test("quick taps apply the theme once", () => {
     const env = boot(), was = env.state.applied;

@@ -1,10 +1,10 @@
 # Dewglass for Distra
 
-Makes Discord on your iPhone look like a different client: floating glass bars, soft wallpapers behind chat, new colors and its own launch screen. It is a plugin for [Distra](https://github.com/Distra-client/Distra-iOS), a Discord client mod for iPhone, and it starts by itself every time Discord does.
+Gives Discord on your iPhone a clean glass look: floating glass bars, calm wallpapers behind chat, new colors and its own launch screen. It is a plugin for [Distra](https://github.com/Distra-client/Distra-iOS), a Discord client mod for iPhone, and it starts by itself every time Discord does.
 
 **Only you see it.** Your account, messages and settings on Discord are not changed.
 
-> **New, and not tried on a real iPhone yet.** It passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
+> **Not tried on a real iPhone yet.** It passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
 
 ## Install
 
@@ -26,22 +26,22 @@ Opening the address in a browser shows an error. That is normal: it is a folder,
 
 | Area | What you get |
 | --- | --- |
-| Floating bar | The bar at the bottom of the main screen becomes a glass pill with a shadow |
+| Floating bar | The bar at the bottom of the main screen becomes a glass pill |
 | Chat input | The box you type in becomes floating glass |
-| Headers | Rounded lower corners, a thin edge and a tinted, solid background |
-| Cards and lists | Rounder corners, bright edges and see-through fills |
+| Headers | A solid background in the color of the preset, with a hairline below |
+| Cards and lists | Solid cards with one corner size and hairline edges |
 | Sheets | Panels that slide up get a glass background |
-| Buttons | Glass colors and edges. Their shape stays the same |
+| Buttons | Clear accent colors and quiet edges. Their shape stays the same |
 | Colors | Text, backgrounds and accent across the whole app |
 | Chat wallpaper | A soft gradient behind messages |
 | Tint my messages | A light tint and a colored line on messages you sent |
-| Launch screen | About a second and a half when Discord starts. It never blocks touches |
+| Launch screen | About a second when Discord starts. It never blocks touches |
 
 Each area has its own switch. There are six presets (Dew, Dusk, Moss, Ember, Ink and the light Frost), and you can set the glass strength, the tint and the accent color.
 
 ## Is it real glass?
 
-Partly. Discord has a native blur view inside the app, and Dewglass uses it for the floating bar, the chat input and sheets. The highlights, edges and shadows around it are drawn by the plugin. If the blur is missing or fails, the plugin uses a more solid see-through color instead.
+Partly. Discord has a native blur view inside the app, and Dewglass uses it for the floating bar, the chat input and sheets. The light and the edges on it are drawn by the plugin. If the blur is missing, fails or is turned off, these surfaces become solid, so text stays easy to read. Glass strength then has no visible effect.
 
 It is not the Liquid Glass material that iOS 26 has. No component for that was found in Discord 354.6, and a plugin cannot add native parts to an app. So there is no light bending at the edges.
 
@@ -65,6 +65,7 @@ The **Status** section in the settings lists every area, whether it was hooked, 
 - **No message bubbles.** Discord draws messages with native code that a plugin cannot reshape. Your own messages get a tint instead.
 - **Screens that are already open** can keep parts of the old look until you reload Discord.
 - **It uses Distra's theme system.** While Dewglass is on, it replaces your Distra theme. Turning it off brings your theme back.
+- **It does not follow light and dark mode by itself.** Choose Frost for a light look.
 - A Discord update can break single areas. The rest keeps working, and Status shows which one is affected.
 
 ## Not confirmed on a real iPhone
@@ -86,6 +87,6 @@ It makes no network requests, does not track you and does not read your login to
 node tests/test.js
 ```
 
-They run the plugin in a simulated Discord and cover missing and broken modules, turning off, reset, safe mode, the launch screen, settings and text contrast.
+They run the plugin in a simulated Discord and cover missing and broken modules, turning off, reset, safe mode, the launch screen, updates while Discord is open, reuse of glass while scrolling, settings, and text contrast for every preset.
 
 [Changelog](CHANGELOG.md)
