@@ -3464,6 +3464,7 @@
 
     /** Reads the list when its page is open. A plain request to GitHub without anything about you or your account in it. */
     function loadCommunity(done) {
+        if (!backgroundsEnabled()) return done(null);
         var at = 0;
         function next() {
             var url = COMMUNITY[at++];
@@ -3537,7 +3538,7 @@
         var redraw = React.useReducer(function (n) { return n + 1; }, 0)[1], open = React.useRef(true);
         useDockUpdates();
         function load() { found[1](undefined); loadCommunity(function (list) { if (open.current) found[1](list); }); }
-        React.useEffect(function () { open.current = true; load(); return function () { open.current = false; }; }, []);
+        React.useEffect(function () { open.current = true; if (backgroundsEnabled()) load(); return function () { open.current = false; }; }, []);
         var current = chosenBackground(), mine = myBackgrounds();
         var size = screenSize(), wide = Math.min(size.width, 560) - 32, half = { width: Math.floor((wide - 12) / 2), height: Math.floor((wide - 12) / 2 * 1.35) };
 
@@ -4079,7 +4080,7 @@
                 h(Organizer, { kit: { view: view, light: light, text: text, faint: faint, hint: hint, heading: heading, row: row, group: group }, onClose: function () { organizing[1](false); } })));
         }
 
-        if (only || browsing[0]) {
+        if ((only || browsing[0]) && backgroundsEnabled()) {
             var tools = { view: view, light: light, text: text, faint: faint, hint: hint, heading: heading, row: row, group: group, chip: chip, choices: choices, toggle: toggle };
             return pageGlass(h(Boundary || (Boundary = makeBoundary()), { key: "backgrounds", onFail: function (error) { note("Community Backgrounds", error); }, fallback: group("broken", undefined, [row("sorry", "This page could not open", "Your backgrounds are still saved")]) },
                 h(Backgrounds, { kit: tools, onClose: only ? undefined : function () { browsing[1](false); } })));
