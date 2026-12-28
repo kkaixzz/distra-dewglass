@@ -2871,7 +2871,7 @@
         if (!backgroundsEnabled() || !store.background) return null;
         return attempt("Background", function () {
             var saved = copyOf(store.background);
-            return cleanBackground(saved, saved.file);
+            return cleanBackground(saved);
         }) || null;
     }
 
@@ -3252,19 +3252,12 @@
 
     /** Key of a background that could not be shown -> why. The wallpaper of the preset takes its place. */
     var backFailed = {};
-    function backKey(back) { return back.url || back.file || JSON.stringify(back); }
+    function backKey(back) { return back.url || JSON.stringify(back); }
     function backFails(back, why) {
         if (backFailed[backKey(back)]) return;
         backFailed[backKey(back)] = why;
         note("Background", why);
         dockChanged();
-    }
-
-    function fileUri(file) {
-        if (/^file:/.test(file)) return file;
-        var module = byPath(FILES.fileModule), info = module && module.default && module.default.getConstants();
-        if (!info || !info.DocumentsDirPath) throw new Error("The folder with your files was not found");
-        return "file://" + encodeURI(info.DocumentsDirPath) + "/" + file;
     }
 
     /** The chosen background for one place: "chat", "list" or "settings". */
@@ -3602,7 +3595,7 @@
         }
         function read(code) {
             try {
-                return { back: cleanBackground(readCode(code), start.file) };
+                return { back: cleanBackground(readCode(code)) };
             } catch (e) { return { problem: describe(e) }; }
         }
         // The last text that worked stays visible while there is a mistake in the new one.
