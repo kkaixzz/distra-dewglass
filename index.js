@@ -21,7 +21,7 @@
     //   - One hairline edge and one soft sheen per surface. No shadows under see-through layers.
     //   - Corners come from RADIUS and nowhere else.
 
-    var VERSION = "2.4.0";
+    var VERSION = "2.5.0";
     var THEME_ID = "dewglass";
     /** The id Distra gives a theme that a plugin applies. */
     var OUR_THEME = "plugin:" + THEME_ID;
@@ -57,7 +57,7 @@
         ["buttons", "Buttons", "Colors and edges of buttons"],
         ["profile", "Profile page", "Soft banner, glass cards and a frosted bar. Uses Colors"],
         ["messages", "Tint my messages", "A light tint behind messages you sent"],
-        ["settings", "Glass settings", "Glass cards and a soft glow in Discord's Settings and on this page. Off brings back the normal look. Colors stay."]
+        ["settings", "Glass settings", "Glass cards and a soft glow in Discord's Settings, the pages behind it and here. Off brings back the normal look. Colors stay."]
     ];
 
     /** hue and sat color every surface. wall holds the two glows of the wallpaper. */
@@ -275,9 +275,9 @@
 
     function preset() { return PRESETS[store.preset] || PRESETS.dew; }
 
-    /** All colors and sizes for the current settings. */
-    function buildLook() {
-        var p = preset();
+    /** All colors and sizes for the current settings. `other` takes the place of the chosen preset. */
+    function buildLook(other) {
+        var p = other || preset();
         var light = !!p.light;
         var strength = clamp(Number(store.strength) || 0, 0, 100) / 100;
         var accent = validHex(store.accent) || p.accent;
@@ -1282,19 +1282,17 @@
             return row;
         });
 
-        // Stays on when Glass settings is off: the wrapper then only hands Discord's list back, so the switch works at once.
+        // These three stay on when Glass settings is off: the wrapper then only hands Discord's list back, so the switch works at once.
         hook("settingsScreen", "Settings list", "after", fromFile(FILES.settingsList, "SearchableSettingsList"), function (args, element) {
-            var props = element && element.props;
-            if (!props || typeof props.renderItem !== "function" || !Array.isArray(props.data)) return undefined;
-            return h(SettingsScreen, { list: element });
+            return isRowList(element) ? h(SettingsScreen, { list: element }) : undefined;
         });
 
-        hook("settings", "Settings header line", "after", fromFile(FILES.settingsNav, "default"), function (args, element) {
-            // Only the first page: every other page has its own title and `initialParams`.
-            var next = replaceFirst(element, function (props) {
-                return typeof props.options === "function" && typeof props.getComponent === "function" && !("initialParams" in props);
-            }, function (screen) { return ReactLib().cloneElement(screen, { options: withoutLine(screen.props.options) }); }, 0);
-            return next === element ? undefined : next;
+        hook("settingsScreen", "Settings pages", "after", fromFile(FILES.settingsList, "SettingsList"), function (args, element) {
+            return element && element.props && isRowList(element.props.children) ? h(SettingsPage, { page: element }) : undefined;
+        });
+
+        hook("settingsScreen", "Settings header", "after", fromFile(FILES.settingsNav, "default"), function (args, element) {
+            return glassScreens(element);
         });
 
         hook("settings", "Settings search", "before", fromFile(FILES.searchBar, "SearchBar"), function (args) {
@@ -1307,7 +1305,7 @@
             var clone = ReactLib().cloneElement;
             return replaceFirst(clone(element, { style: element.props.style.concat(boxStyle()) }), function (props) {
                 return "placeholderTextColor" in props;
-            }, function (field) { return clone(field, { placeholderTextColor: look.faint }); }, 0);
+            }, function (field) { return clone(field, { placeholderTextColor: shown().faint }); }, 0);
         });
 
         hook("settings", "Settings arrows", "after", fromFile(FILES.rowArrow, "TableRowArrow"), function (args, element) {
@@ -1336,6 +1334,13 @@
         tintedIcons = new WeakMap();
         accountRow = null;
         userStore = null;
+        themeStore = null;
+        calmStore = null;
+        otherSide = null;
+        navigation = null;
+        settingsRoutes = {};
+        glassRoutes = {};
+        drawnBars = {};
     }
 
     // ------------------------------------------------------------------
@@ -1668,7 +1673,8 @@
     //
     // Discord 354.6 draws it as one list: a title, a row, a row. Every row stays Discord's own component with its own
     // tap, badge and switch. Dewglass draws a frame around it, tints its icon and puts one picture behind the list.
-    // There is no blur here, and nothing that moves, so scrolling stays cheap and Reduce Motion has nothing to stop.
+    // There is no blur here, and nothing is drawn again while scrolling. The only thing that moves is a row while a
+    // finger is on it, and not with Reduce Motion.
 
     var SETTINGS_SEARCH = "user_settings_search_input";
     /** The kinds of rows Discord has in this list. Anything new is left as Discord draws it. */
@@ -1676,6 +1682,8 @@
     var SOFT_ARROW = { opacity: 0.6, transform: [{ scale: 0.8 }] };
     var SOFT_LINE = { opacity: 0.5 };
     var ICON_TILE = 32, FACE = 56;
+    /** How much a pressed row shrinks, and how long a finger has to rest on it first. */
+    var PRESS_SCALE = 0.985, PRESS_WAIT_MS = 90;
     /** True inside a part that Dewglass draws as glass settings, so shared rows elsewhere never change. */
     var GlassScope = null;
     var rowCache = new WeakMap(), rowMakers = new WeakMap(), headers = new WeakMap(), tintedIcons = new WeakMap(), lineOptions = new WeakMap();
@@ -1684,32 +1692,63 @@
     /** Names of the props of the list and its rows, for Copy Settings info. */
     var settingsSeen = null;
 
+    var themeStore = null, calmStore = null;
     function discordIsLight() {
-        var themeStore = attempt("Theme", function () { return metro.findByStoreName("ThemeStore"); });
+        if (!themeStore) themeStore = attempt("Theme", function () { return metro.findByStoreName("ThemeStore"); }) || null;
         return !!themeStore && themeStore.theme === "light";
     }
 
-    /** Without our colors, Discord's own text has to fit on the preset: a dark glow below black text helps nobody. */
-    function settingsGlass() {
-        if (!look || !on("settings")) return false;
-        return on("colors") || discordIsLight() === look.light;
+    function settingsGlass() { return !!look && on("settings"); }
+
+    /**
+     * The look of the glass in Settings. Without our colors Discord keeps its own text, so a dark preset with Discord
+     * on light (or the other way round) gets the same hues on Discord's side: a dark glow below black text helps nobody.
+     */
+    var otherSide = null;
+    function shown() {
+        if (!look || on("colors") || discordIsLight() === look.light) return look;
+        if (!otherSide || otherSide.version !== look.version + 0.5) {
+            var p = look.preset, light = !look.light;
+            otherSide = buildLook({
+                light: light, hue: p.hue, sat: light ? clamp(p.sat + 0.14, 0, 0.5) : clamp(p.sat - 0.18, 0, 0.32), accent: p.accent,
+                wall: p.wall.map(function (glow) {
+                    var c = toHsl(glow);
+                    return hsl(c[0], clamp(c[1], 0, light ? 0.75 : 0.45), light ? 0.9 : 0.24);
+                })
+            });
+            otherSide.version = look.version + 0.5;
+        }
+        return otherSide;
+    }
+    /** `perLook` for the settings, which can have another look than the rest. */
+    function perShown(name, make) { return perLook(name + (shown() === look ? "" : " other"), make); }
+
+    /** True when nothing should move. Discord's own store knows its setting and the one of iOS. Without it, nothing moves. */
+    function calm() {
+        if (!calmStore) calmStore = attempt("Reduce Motion", function () { return metro.findByStoreName("AccessibilityStore"); }) || null;
+        return !calmStore || calmStore.useReducedMotion !== false;
+    }
+    /** How much larger the person has set text on this iPhone. */
+    function textScale() {
+        var ratio = Native().PixelRatio;
+        return clamp(ratio && typeof ratio.getFontScale === "function" && Number(ratio.getFontScale()) || 1, 1, 2);
     }
 
     function scope() { return GlassScope || (GlassScope = ReactLib().createContext(false)); }
     /** Only called while a component is drawn. */
     function inGlass() { return !!GlassScope && ReactLib().useContext(GlassScope) === true && settingsGlass(); }
 
-    function glassFill() { return look.light ? alpha("#ffffff", 0.55) : alpha(look.line, 0.05); }
-    function glassEdge() { return look.light ? alpha("#ffffff", 0.9) : look.edge; }
+    function glassFill() { return shown().light ? alpha("#ffffff", 0.55) : alpha(shown().line, 0.05); }
+    function glassEdge() { return shown().light ? alpha("#ffffff", 0.9) : shown().edge; }
     function groupStyle() {
-        return perLook("settingsGroup", function () { return { borderRadius: RADIUS.group, borderWidth: hairline(), borderColor: glassEdge(), backgroundColor: glassFill() }; });
+        return perShown("settingsGroup", function () { return { borderRadius: RADIUS.group, borderWidth: hairline(), borderColor: glassEdge(), backgroundColor: glassFill() }; });
     }
     function boxStyle() {
-        return perLook("settingsBox", function () { return { borderWidth: hairline(), borderColor: glassEdge(), backgroundColor: glassFill() }; });
+        return perShown("settingsBox", function () { return { borderWidth: hairline(), borderColor: glassEdge(), backgroundColor: glassFill() }; });
     }
     /** One row's part of the card around a group. */
     function rowFrame(start, end) {
-        return perLook("settingsRow" + !!start + !!end, function () {
+        return perShown("settingsRow" + !!start + !!end, function () {
             var top = start ? RADIUS.group : 0, bottom = end ? RADIUS.group : 0, line = hairline();
             return {
                 overflow: "hidden", backgroundColor: glassFill(), borderColor: glassEdge(),
@@ -1719,64 +1758,120 @@
         });
     }
 
-    /** The preset's glow. Its top is clear, so it grows out of the header's color without a line. */
-    function settingsPicture() {
-        return perLook("settingsPicture", function () {
-            var RN = Native();
-            return h(RN.View, { key: "dewglass-glow", pointerEvents: "none", style: fillStyle() },
-                h(RN.Image, { source: { uri: wallStrip(look.wall, 0, 1, 0.12, 120) }, resizeMode: "stretch", fadeDuration: 0, accessible: false, style: fillStyle({ width: "100%", height: "100%" }) }));
+    /**
+     * The preset's glow. `below` is the height of the bar above it when that shows the same picture: then this one
+     * starts where the bar ends. Without it the top is clear, so it grows out of the bar's color without a line.
+     */
+    function settingsPicture(below) {
+        var size = screenSize();
+        return perShown(["settingsPicture", below, size.height].join(), function () {
+            var RN = Native(), source = below ? wallpaper(shown().wall) : wallStrip(shown().wall, 0, 1, 0.12, 120);
+            var place = below ? { position: "absolute", top: -below, left: 0, right: 0, width: "100%", height: size.height } : fillStyle({ width: "100%", height: "100%" });
+            return h(RN.View, { key: "dewglass-glow", pointerEvents: "none", style: fillStyle({ overflow: "hidden" }) },
+                h(RN.Image, { source: { uri: source }, resizeMode: "stretch", fadeDuration: 0, accessible: false, style: place }));
         });
     }
 
     /** A few related shades of the preset. The same row always gets the same one. */
     function iconShade(name) {
-        return perLook("shade" + name, function () {
-            var p = look.preset, sum = 0;
+        return perShown("shade" + name, function () {
+            var p = shown().preset, sum = 0;
             for (var i = 0; i < name.length; i++) sum = (sum * 31 + name.charCodeAt(i)) % 9973;
             var hue = [p.hue, toHsl(p.wall[0])[0], toHsl(p.wall[1])[0], (p.hue + 14) % 360][sum % 4], sat = clamp(p.sat * 1.6, 0.12, 0.55);
-            return look.light ? { back: hsl(hue, sat, 0.9), front: hsl(hue, sat, 0.33) } : { back: hsl(hue, sat, 0.27), front: hsl(hue, clamp(sat + 0.2, 0, 0.8), 0.86) };
+            return shown().light ? { back: hsl(hue, sat, 0.9), front: hsl(hue, sat, 0.33) } : { back: hsl(hue, sat, 0.27), front: hsl(hue, clamp(sat + 0.2, 0, 0.8), 0.86) };
         });
     }
     function iconTile(shade, content) {
         return h(Native().View, { style: { width: ICON_TILE, height: ICON_TILE, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: shade.back } }, content);
     }
-    /** Discord's icon component -> the same icon on a small tile. Kept until the look changes, so rows keep theirs. */
-    function tintedIcon(Icon, name, danger) {
+    /**
+     * Discord's icon component -> the same icon on a small tile. Kept until the look changes, so rows keep theirs.
+     * Discord's rows are as high as what is in them, so the space around the tile makes room for a second line
+     * (`tall`) and for larger text. The whole row, tap area included, grows with it.
+     */
+    function tintedIcon(Icon, name, danger, tall) {
         var known = tintedIcons.get(Icon);
-        if (!known || known.version !== look.version) tintedIcons.set(Icon, known = { version: look.version, made: {} });
-        if (!known.made[name]) {
-            known.made[name] = function DewglassIcon(props) {
+        if (!known || known.version !== shown().version) tintedIcons.set(Icon, known = { version: shown().version, made: {} });
+        var key = name + !!tall;
+        if (!known.made[key]) {
+            known.made[key] = function DewglassIcon(props) {
                 var shade = iconShade(name);
-                return iconTile(shade, h(Icon, Object.assign({}, props, { size: "sm", color: danger ? props.color : shade.front })));
+                return h(Native().View, { style: { minHeight: Math.round((tall ? 44 : ICON_TILE) * textScale()), justifyContent: "center" } },
+                    iconTile(shade, h(Icon, Object.assign({}, props, { size: "sm", color: danger ? props.color : shade.front }))));
             };
         }
-        return known.made[name];
+        return known.made[key];
     }
 
     function SectionTitle(props) {
-        return h(Native().Text, { accessibilityRole: "header", style: { color: look.faint, fontSize: 14, fontWeight: "600", marginLeft: 12, marginBottom: 8 } }, props.text);
+        return h(Native().Text, { accessibilityRole: "header", style: { color: shown().faint, fontSize: 14, fontWeight: "600", marginLeft: 12, marginBottom: 8 } }, props.text);
     }
 
     /** What Discord's row is told instead: a tinted icon, or a smaller section title. Taps are never touched. */
     function glassItem(item) {
         var known = rowCache.get(item);
-        if (known && known.version === look.version) return known.item;
+        if (known && known.version === shown().version) return known.item;
         var next = item, data = item.settingData;
         if (item.type === "section_header" && typeof item.label === "string") {
             next = Object.assign({}, item, { label: h(SectionTitle, { text: item.label }) });
         } else if (item.type === "section_row" && data && data.IconComponent) {
-            next = Object.assign({}, item, { settingData: Object.assign({}, data, { IconComponent: tintedIcon(data.IconComponent, String(item.setting), data.variant === "danger") }) });
+            next = Object.assign({}, item, { settingData: Object.assign({}, data, { IconComponent: tintedIcon(data.IconComponent, String(item.setting), data.variant === "danger", !!data.useDescription) }) });
         } else if (item.type === "setting_search_result" && item.IconComponent) {
-            next = Object.assign({}, item, { IconComponent: tintedIcon(item.IconComponent, String(item.setting), false) });
+            next = Object.assign({}, item, { IconComponent: tintedIcon(item.IconComponent, String(item.setting), false, true) });
         }
-        rowCache.set(item, { version: look.version, item: next });
+        rowCache.set(item, { version: shown().version, item: next });
         return next;
+    }
+
+    /** A row with its frame. Under a finger it gets a little lighter and gives way a little. Scrolling is not a press. */
+    function PressRow(props) {
+        var RN = Native(), React = ReactLib(), motion = RN.Animated, kept = React.useRef(null);
+        React.useEffect(function () { return function () { if (kept.current) clearTimeout(kept.current.timer); }; }, []);
+        if (!motion || !motion.Value || !motion.View) return h(RN.View, { style: props.style }, props.children);
+        if (!kept.current) {
+            var made = kept.current = { timer: null, x: 0, y: 0, waits: false, light: new motion.Value(0), move: new motion.Value(0) };
+            made.scale = made.move.interpolate({ inputRange: [0, 1], outputRange: [1, PRESS_SCALE] });
+        }
+        var row = kept.current;
+        function to(value, still) {
+            row.waits = false;
+            clearTimeout(row.timer);
+            attempt("Press effect", function () {
+                if (still) {
+                    row.light.setValue(value);
+                    row.move.setValue(0);
+                } else [row.light, row.move].forEach(function (part) { motion.timing(part, { toValue: value, duration: value ? 90 : 200, useNativeDriver: true }).start(); });
+            });
+        }
+        function at(event) { return event && event.nativeEvent || {}; }
+        return h(RN.View, {
+            style: props.style,
+            onTouchStart: function (event) {
+                clearTimeout(row.timer);
+                row.x = at(event).pageX;
+                row.y = at(event).pageY;
+                row.waits = true;
+                row.timer = setTimeout(function () { to(1, calm()); }, PRESS_WAIT_MS);
+            },
+            onTouchMove: function (event) {
+                if (Math.abs(at(event).pageY - row.y) > 8 || Math.abs(at(event).pageX - row.x) > 8) to(0, calm());
+            },
+            onTouchEnd: function () {
+                clearTimeout(row.timer);
+                // A quick tap still gets its short flash.
+                if (row.waits) row.light.setValue(1);
+                to(0, calm());
+            },
+            onTouchCancel: function () { to(0, calm()); }
+        },
+            h(motion.View, { key: "row", style: { transform: [{ scale: row.scale }] } }, props.children),
+            h(motion.View, { key: "light", pointerEvents: "none", style: fillStyle({ backgroundColor: alpha(shown().line, 0.08), opacity: row.light }) }));
     }
 
     /** Discord's `renderItem` -> the same with glass around it. A new one per look, so the list draws its rows again. */
     function glassRows(render) {
         var known = rowMakers.get(render);
-        if (known && known.version === look.version) return known.made;
+        if (known && known.version === shown().version) return known.made;
         function made(info) {
             var item = info && info.item;
             if (!item || !settingsGlass()) return render(info);
@@ -1790,10 +1885,12 @@
                     end = item.end;
                 } else if (item.type !== "section_header") return null;
                 var element = render(Object.assign({}, info, { item: glassItem(item) }));
-                return item.type === "section_header" || !element ? element : h(Native().View, { style: rowFrame(start, end) }, element);
+                if (item.type === "section_header" || !element) return element;
+                var still = item.type === "section_row_placeholder" || !!data && data.type === "static";
+                return h(still ? Native().View : PressRow, { style: rowFrame(start, end) }, element);
             }) || render(info);
         }
-        rowMakers.set(render, { version: look.version, made: made });
+        rowMakers.set(render, { version: shown().version, made: made });
         return made;
     }
 
@@ -1802,7 +1899,7 @@
         var RN = Native(), users = metro.findByStoreName("UserStore"), flux = metro.findByProps("useStateFromStores");
         function me() { return users && users.getCurrentUser(); }
         var user = flux && flux.useStateFromStores ? flux.useStateFromStores([users], me, []) : me();
-        if (!user) return h(RN.Text, { style: { color: look.text, fontSize: 18, fontWeight: "700" } }, "Account");
+        if (!user) return h(RN.Text, { style: { color: shown().text, fontSize: 18, fontWeight: "700" } }, "Account");
         var name = String(user.globalName || user.username || "Account"), shade = iconShade("profile");
         var source = attempt("Profile picture", function () { return typeof user.getAvatarSource === "function" ? user.getAvatarSource(undefined, false, 96) : null; });
         var face = { width: FACE, height: FACE, borderRadius: FACE / 2 };
@@ -1811,11 +1908,11 @@
                 : h(RN.View, { key: "face", style: Object.assign({ alignItems: "center", justifyContent: "center", backgroundColor: shade.back }, face) },
                     h(RN.Text, { allowFontScaling: false, style: { color: shade.front, fontSize: 22, fontWeight: "700" } }, name.slice(0, 1).toUpperCase())),
             h(RN.View, { key: "names", style: { flexShrink: 1, gap: 2 } },
-                h(RN.Text, { key: "name", numberOfLines: 2, style: { color: look.text, fontSize: 18, fontWeight: "700" } }, name),
-                user.username ? h(RN.Text, { key: "user", numberOfLines: 1, style: { color: look.faint, fontSize: 14 } }, String(user.username)) : null));
+                h(RN.Text, { key: "name", numberOfLines: 2, style: { color: shown().text, fontSize: 18, fontWeight: "700" } }, name),
+                user.username ? h(RN.Text, { key: "user", numberOfLines: 1, style: { color: shown().faint, fontSize: 14 } }, String(user.username)) : null));
     }
     function profileTitle() {
-        return h(Boundary, { onFail: function (error) { note("Profile card", error); }, fallback: h(Native().Text, { style: { color: look.text, fontSize: 18, fontWeight: "700" } }, "Account") }, h(ProfileTitle, {}));
+        return h(Boundary, { onFail: function (error) { note("Profile card", error); }, fallback: h(Native().Text, { style: { color: shown().text, fontSize: 18, fontWeight: "700" } }, "Account") }, h(ProfileTitle, {}));
     }
 
     function rememberAccount(data) {
@@ -1838,7 +1935,7 @@
                 useDockUpdates();
                 if (accountRow && settingsGlass()) card = attempt("Profile card", function () { return known.render({ item: accountRow, index: 0 }); });
                 return h(ReactLib().Fragment, null,
-                    card ? h(RN.View, { key: "profile", style: { paddingTop: 16 } }, h(RN.View, { style: rowFrame(true, true) }, card)) : null,
+                    card ? h(RN.View, { key: "profile", style: { paddingTop: 16 } }, h(PressRow, { style: rowFrame(true, true) }, card)) : null,
                     h(Header, { key: "search" }));
             };
             headers.set(Header, known);
@@ -1849,10 +1946,86 @@
 
     function safeKeys(object) { return object && typeof object === "object" ? Object.keys(object) : []; }
 
+    function isRowList(element) {
+        var props = element && element.props;
+        return !!props && typeof props.renderItem === "function" && Array.isArray(props.data);
+    }
+
+    // The bar with the X and the title. Discord's navigator can draw a picture of ours behind it (`headerBackground`)
+    // and tells every page how high the bar is (`HeaderHeightContext`). The page shows the rest of the same picture, so
+    // there is no edge. A page only gets this bar after it said that it has a glow: all other pages keep Discord's bar.
+
+    /** Discord's navigation parts, looked up when the first settings page is drawn. */
+    var navigation = null;
+    /** By the key of an open page: seen in Discord's settings, has a glow of ours, and its bar was really drawn. */
+    var settingsRoutes = {}, glassRoutes = {}, drawnBars = {};
+    function navigationParts() {
+        if (navigation) return navigation;
+        var core = attempt("Navigation", function () { return metro.findByProps("useRoute", "useNavigation", "NavigationContainer"); });
+        var bars = attempt("Navigation", function () { return metro.findByProps("HeaderHeightContext", "getHeaderTitle"); });
+        return (navigation = {
+            route: core && typeof core.useRoute === "function" ? core.useRoute : null,
+            actions: core && typeof core.useNavigation === "function" ? core.useNavigation : null,
+            heights: bars && bars.HeaderHeightContext || null
+        });
+    }
+    /** Discord's hooks throw outside of a page. */
+    function askHook(hook) {
+        try {
+            return hook ? hook() : null;
+        } catch (e) {
+            return null;
+        }
+    }
+    function barHeightHere() {
+        var heights = navigationParts().heights;
+        return heights && Number(ReactLib().useContext(heights)) || 0;
+    }
+
+    /** For a page that draws a glow: { inside: is it one of Discord's settings pages, below: height of the glass bar or 0 }. */
+    function usePageGlass() {
+        var React = ReactLib(), parts = navigationParts(), glassy = settingsGlass();
+        var route = askHook(parts.route), actions = askHook(parts.actions), height = barHeightHere();
+        var redraw = React.useReducer(function (n) { return n + 1; }, 0)[1];
+        var key = route && route.key ? String(route.key) : "", inside = !!settingsRoutes[key];
+        var wants = glassy && inside && height > 0 && !!actions && typeof actions.setOptions === "function";
+        // Before the screen shows, so the bar never changes in front of the person.
+        (React.useLayoutEffect || React.useEffect)(function () {
+            if (!key || wants === !!glassRoutes[key] || !actions) return;
+            if (wants) glassRoutes[key] = true;
+            else delete glassRoutes[key];
+            // Nothing new in it: it makes the navigator ask for the page's options again.
+            attempt("Settings header", function () { actions.setOptions({}); });
+            redraw();
+        }, [key, wants]);
+        React.useEffect(function () { return function () { delete glassRoutes[key]; delete drawnBars[key]; }; }, [key]);
+        return { inside: inside, below: wants && glassRoutes[key] && drawnBars[key] ? height : 0 };
+    }
+
+    /** The part of the picture behind the bar. Draws nothing when the page below cannot know the height. */
+    function BarGlow() {
+        var React = ReactLib();
+        useDockUpdates();
+        // The page can be drawn before its bar. It has to hear that the bar is there, or the two pictures do not line up.
+        (React.useLayoutEffect || React.useEffect)(function () { dockChanged(); }, []);
+        var height = barHeightHere(), size = screenSize();
+        if (!height || !settingsGlass()) return null;
+        return h(Native().View, { key: "dewglass-bar", pointerEvents: "none", style: { flex: 1, overflow: "hidden" } },
+            h(Native().Image, { source: { uri: wallpaper(shown().wall) }, resizeMode: "stretch", fadeDuration: 0, accessible: false, style: { position: "absolute", top: 0, left: 0, right: 0, width: "100%", height: size.height } }));
+    }
+
+    /** A crash in the glass: Discord's own list comes back, and the glass stays off until the next start. */
+    function settingsFailed(error) {
+        failures.settings = MAX_FAILURES;
+        note("Settings screen", error);
+        dockChanged();
+    }
+
     /** Around Discord's list. While the switch is off it only hands the list back. */
     function SettingsScreen(props) {
         var list = props.list;
         useDockUpdates();
+        var page = usePageGlass();
         if (!settingsGlass()) return list;
         return attempt("Settings screen", function () {
             var Header = list.props.ListHeaderComponent, changes = { renderItem: glassRows(list.props.renderItem) };
@@ -1860,24 +2033,66 @@
             var row = list.props.data.filter(function (item) { return item && item.settingData; })[0];
             if (!settingsSeen && row) settingsSeen = { list: safeKeys(list.props), item: safeKeys(row), data: safeKeys(row.settingData) };
             if (typeof Header === "function" || Header && typeof Header === "object" && !Header.props) changes.ListHeaderComponent = glassHeader(Header, list.props.renderItem);
-            return h(Boundary, {
-                key: "dewglass-settings", fallback: list,
-                onFail: function (error) {
-                    failures.settings = MAX_FAILURES;
-                    note("Settings screen", error);
-                }
-            }, h(scope().Provider, { value: true }, h(Native().View, { style: { flex: 1 } }, settingsPicture(), ReactLib().cloneElement(list, Object.assign({ key: "list" }, changes)))));
+            return h(Boundary, { key: "dewglass-settings", fallback: list, onFail: settingsFailed },
+                h(scope().Provider, { value: true }, h(Native().View, { style: { flex: 1 } }, settingsPicture(page.below), ReactLib().cloneElement(list, Object.assign({ key: "list" }, changes)))));
         }) || list;
     }
 
-    /** The line below the word Settings is a border on the page under it. */
-    function withoutLine(options) {
+    /** Around a page that opens from a row and is made of the same rows. The same list in other places of Discord is left alone. */
+    function SettingsPage(props) {
+        var view = props.page, list = view.props.children;
+        useDockUpdates();
+        var page = usePageGlass();
+        if (!settingsGlass() || !page.inside) return view;
+        return attempt("Settings page", function () {
+            var clone = ReactLib().cloneElement;
+            return h(Boundary, { key: "dewglass-settings", fallback: view, onFail: settingsFailed },
+                h(scope().Provider, { value: true }, clone(view, { children: [settingsPicture(page.below), clone(list, { key: "list", renderItem: glassRows(list.props.renderItem) })] })));
+        }) || view;
+    }
+
+    /** Gives every page of Discord's settings navigator the options below. Returns undefined when there are none. */
+    function glassScreens(element) {
+        var found = 0;
+        function go(node, depth) {
+            if (!node || typeof node !== "object" || depth > 12) return node;
+            if (Array.isArray(node)) {
+                var list = node.map(function (item) { return go(item, depth + 1); });
+                return list.some(function (item, i) { return item !== node[i]; }) ? list : node;
+            }
+            if (!node.props) return node;
+            if (typeof node.props.options === "function" && typeof node.props.getComponent === "function") {
+                found += 1;
+                // Only the main page comes without `initialParams`.
+                return ReactLib().cloneElement(node, { options: glassOptions(node.props.options, !("initialParams" in node.props)) });
+            }
+            var children = go(node.props.children, depth + 1);
+            return children === node.props.children ? node : ReactLib().cloneElement(node, { children: children });
+        }
+        var next = go(element, 0);
+        return found ? next : undefined;
+    }
+
+    /** The line below the title is a border on the page under it. On a page with a glow it goes, and the bar shows the glow. */
+    function glassOptions(options, main) {
         var known = lineOptions.get(options);
         if (!known) {
-            lineOptions.set(options, known = function () {
-                var made = options.apply(this, arguments);
-                if (!settingsGlass() || !made || !made.contentStyle) return made;
-                return Object.assign({}, made, { contentStyle: Object.assign({}, Native().StyleSheet.flatten(made.contentStyle), { borderTopWidth: 0 }) });
+            var bars = {};
+            lineOptions.set(options, known = function (info) {
+                var made = options.apply(this, arguments), key = info && info.route && info.route.key ? String(info.route.key) : "";
+                if (key) settingsRoutes[key] = true;
+                if (!settingsGlass() || !made || !main && !glassRoutes[key]) return made;
+                var changes = {};
+                if (made.contentStyle) changes.contentStyle = Object.assign({}, Native().StyleSheet.flatten(made.contentStyle), { borderTopWidth: 0 });
+                // A page with a bar of its own keeps it.
+                if (glassRoutes[key] && !made.headerBackground && !made.headerTransparent && !made.header) {
+                    changes.headerShadowVisible = false;
+                    changes.headerBackground = bars[key] || (bars[key] = function () {
+                        drawnBars[key] = true;
+                        return h(Boundary, { onFail: settingsFailed }, h(BarGlow, {}));
+                    });
+                }
+                return Object.assign({}, made, changes);
             });
         }
         return known;
@@ -1994,6 +2209,8 @@
         Object.keys(hooks).forEach(function (label) {
             if (/^Settings/.test(label)) lines.push("  " + label + ": " + hooks[label].state + ", " + hooks[label].seen);
         });
+        var found = navigationParts();
+        lines.push("  Navigation: page " + (found.route ? "found" : "missing") + ", bar height " + (found.heights ? "found" : "missing") + ", glass bars drawn " + Object.keys(drawnBars).length);
         lines.push("", root ? "Drawn screen" : readable ? "The main Settings screen was not open" : "React's tree could not be read");
         if (root) {
             var above = [];
@@ -2582,7 +2799,7 @@
             ["Colors and wallpaper", themeState],
             ["Launch screen", store.launchScreen === false ? "switched off" : launch.state],
             ["Server icons", store.areas.dock === false ? "Discord's own list" : dock.state],
-            ["Settings look", store.areas.settings === false ? "Discord's own" : settingsGlass() ? "glass" : running && look && !on("colors") ? "Discord's own, the preset needs Colors here" : "Discord's own"]
+            ["Settings look", store.areas.settings === false ? "Discord's own" : settingsGlass() ? "glass" + (Object.keys(drawnBars).length ? ", top bar too" : "") : "Discord's own"]
         ];
         Object.keys(hooks).forEach(function (label) {
             var entry = hooks[label];
@@ -2638,10 +2855,10 @@
             };
         }
         // Read once per drawing: with it off, this page is as plain as before.
-        var glassy = settingsGlass();
+        var glassy = settingsGlass(), page = usePageGlass();
         function pageGlass(content) {
             if (!glassy) return content;
-            return h(scope().Provider, { value: true }, h(RN.View, { style: { flex: 1 } }, settingsPicture(), content));
+            return h(scope().Provider, { value: true }, h(RN.View, { style: { flex: 1 } }, settingsPicture(page.below), content));
         }
         function hint(key, body) { return h(RN.Text, { key: key, style: { color: faint, fontSize: 13, lineHeight: 18 } }, body); }
         function heading(key, body) { return h(RN.Text, { key: key, style: { color: text, fontSize: 16, fontWeight: "600" } }, body); }

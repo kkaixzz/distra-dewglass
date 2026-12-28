@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.5.0
+
+Second stage of glass Settings. Your settings are kept.
+
+- **Behind the top bar:** the glow now runs behind the X and the word Settings as one picture, without a solid bar or a line. If a Discord version cannot do that, the look of 2.4.0 stays
+- **Pages behind the rows:** pages that Discord builds from the same rows get the same glow, cards and icon tiles. Pages with a layout of their own keep Discord's look
+- **Press effect:** a row gets a little lighter and gives way a little under your finger. With Reduce Motion it only gets lighter. Scrolling does not set it off
+- **Row height:** rows grow with a second line and with larger text
+- **With Colors off:** the glass now also shows when the preset does not fit Discord's light or dark setting. It then uses the hues of the preset on Discord's side, so text stays readable
+- Every row is still Discord's own, with the same name, place and tap. The Glass settings switch turns all of this off at once
+
+Tested in a simulated Discord only. 2.5.0 is not confirmed on a real iPhone yet.
+
 ## 2.4.0
 
 First stage of glass Settings. Your settings are kept.
