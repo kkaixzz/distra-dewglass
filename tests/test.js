@@ -32,10 +32,17 @@ const P = {
     open: "modules/guilds_bar/native/utils/transitionGuildsBarToGuildOrOpenSelectedChannel.tsx",
     menu: "modules/guild_action_sheet/native/openGuildActionSheet.tsx",
     folderMenu: "modules/guilds_bar/native/GuildsBarFolderSettingsModalActionCreators.tsx",
-    save: "actions/UserSettingsActionCreators.tsx"
+    save: "actions/UserSettingsActionCreators.tsx",
+    you: "modules/main_tabs_v2/native/tabs/you/YouScreen.tsx",
+    youBar: "modules/main_tabs_v2/native/tabs/you/YouBannerDecorations.tsx",
+    colors: "modules/user_profile/hooks/native/useUserProfileColors.tsx",
+    styles: "modules/user_profile/native/UserProfileSharedStyles.tsx",
+    buttons: "modules/user_profile/native/UserProfileTextButtonGroup.tsx",
+    badgeSheet: "modules/badges/native/CustomizeBadgesSheet.tsx",
+    badges: "modules/user_profile/hooks/useBadges.tsx"
 };
 /** Every patch Dewglass makes when nothing is missing. */
-const HOOKS = 20;
+const HOOKS = 27;
 const PRESETS = ["dew", "dusk", "moss", "ember", "ink", "frost"];
 
 // ---- A very small React ----
@@ -194,8 +201,28 @@ function makeDiscord(opt = {}) {
         [P.status]: { default: () => h("StatusBar", { barStyle: opt.discordTheme === "light" ? "dark-content" : "light-content" }) },
         [P.width]: { default: () => 318 },
         [P.main]: { default: memo(() => h("Profiler", { profile: 1, children: h(MainScreen, {}) })) },
-        [P.profile]: { useUserProfileBannerBackgroundColor: p => p.displayProfile && p.displayProfile.primaryColor != null ? p.displayProfile.primaryColor : p.guess }
+        [P.profile]: { useUserProfileBannerBackgroundColor: p => p.displayProfile && p.displayProfile.primaryColor != null ? p.displayProfile.primaryColor : p.guess },
+        [P.you]: { default: p => h(YouScreen, { user: { id: "1" }, profile: p.profile || {}, picture: p.picture }) },
+        [P.youBar]: { default: memo(p => {
+            const c = files[P.colors].useUserProfileColors(p.profile || {});
+            return h("View", { style: { position: "absolute", alignItems: "center" }, pointerEvents: "box-none", children: [h("Gradient", { style: { color: "x" } }),
+                h("View", { style: { marginBottom: 24, borderRadius: 16, backgroundColor: c.containerBackground, flexDirection: "row", borderColor: "edge", borderWidth: 1 }, children: [h("View", { key: "a" }), h("View", { key: "b", children: "icons" }), h("View", { key: "c" })] })] });
+        }) },
+        [P.colors]: { useUserProfileColors: () => ({ containerBackground: "#222222", containerBorderColor: "#333333", avatarBackground: "#111111" }) },
+        [P.styles]: { default: () => SHARED, useUserProfileCardRadius: () => 16 },
+        [P.buttons]: { default: p => h("View", { style: ["row", p.style], children: p.secondaryButton }) },
+        [P.badgeSheet]: { default: () => h("Sheet", { startExpanded: true, children: h("SheetScroll", { contentContainerStyle: { paddingBottom: 30 }, children: h("Grid", {}) }) }) },
+        [P.badges]: { default: user => [...(opt.distraBadges || []), ...(user ? user.getBadges() : [])] }
     };
+    const SHARED = { card: { borderRadius: 16, padding: 16 }, cards: { rowGap: 16 } };
+    // Discord's page for your own profile, as deep as the real one.
+    function YouScreen(p) {
+        React.useState(0);
+        const color = "#" + files[P.profile].useUserProfileBannerBackgroundColor({ user: p.user, displayProfile: p.profile, guess: 0x151313 }).toString(16).padStart(6, "0");
+        const banner = h("Animated", { style: ["fill", {}], children: [h("View", { style: ["fill", { backgroundColor: color }] }), p.picture ? h("Image", { source: p.picture }) : null, h("ScrollBlur", {})] });
+        return h("LayerScope", { children: h("Theme", { primaryColor: p.profile.primaryColor, secondaryColor: p.profile.secondaryColor, children: h("Analytics", { children: h("View", { style: ["container"], children: [false, h("PageBackground", {}),
+            h("Scroll", { onScroll() { }, contentContainerStyle: { paddingBottom: 88 }, children: [h("Animated", { style: [{ aspectRatio: 2 }, {}], children: [h("Back", {}), banner] }), null, h("Content", {})] }), null, h(files[P.youBar].default, { profile: p.profile })] }) }) }) });
+    }
     // Discord's main screen: the server icons and the list next to them, or its test with a home drawer.
     function LeftPanel(p) {
         React.useState(0);
@@ -286,8 +313,8 @@ function boot(opt = {}) {
         metro: {
             common: { React, ReactNative: RN, clipboard: { setString: t => copied.push(t) } },
             findByName: n => n === "RowManager" && !opt.noRows ? discord.RowManager : undefined,
-            findByStoreName: n => { lookups[n] = (lookups[n] || 0) + 1; return n === "UserStore" ? { getCurrentUser: () => discord.me } : n === "ThemeStore" ? { theme: opt.discordTheme || "darker" } : opt.servers ? opt.servers.stores[n] : undefined; },
-            findByProps: (...p) => opt.noSettingsUi ? undefined : opt.servers && opt.servers.props[p[0]] ? opt.servers.props[p[0]] : p.includes("TableSwitchRow") ? discord.switches : discord.rows
+            findByStoreName: n => { lookups[n] = (lookups[n] || 0) + 1; if (n === "UserProfileStore") return { getUserProfile: id => ({ userId: id, bio: "" }) }; return n === "UserStore" ? { getCurrentUser: () => discord.me } : n === "ThemeStore" ? { theme: opt.discordTheme || "darker" } : opt.servers ? opt.servers.stores[n] : undefined; },
+            findByProps: (...p) => p[0] === "getProfileBadgeIconUrl" ? { getProfileBadgeIconUrl: b => "https://badge.test/" + b.icon } : opt.noSettingsUi ? undefined : opt.servers && opt.servers.props[p[0]] ? opt.servers.props[p[0]] : p.includes("TableSwitchRow") ? discord.switches : discord.rows
         }
     };
     const FakeDate = class extends Date { }; FakeDate.now = time.now;
@@ -309,7 +336,8 @@ function boot(opt = {}) {
 }
 /** Every function a patch could touch, to prove that turning off brings the originals back. */
 const originals = d => [d.files[P.bar].default.type, d.files[P.shade].default.type, d.files[P.chat].default.type, d.files[P.header].Header.type, d.files[P.card].Card, d.files[P.group].TableRowGroup, d.files[P.sheet].BottomSheet, d.RowManager.prototype.generate,
-    d.files[P.screen].default.type, d.files[P.view].default.type, d.files[P.fade].ChatInputScrimGradient, d.files[P.channels].default, d.files[P.panel].default.type, d.files[P.status].default, d.files[P.profile].useUserProfileBannerBackgroundColor, d.files[P.main].default.type, d.files[P.width].default];
+    d.files[P.screen].default.type, d.files[P.view].default.type, d.files[P.fade].ChatInputScrimGradient, d.files[P.channels].default, d.files[P.panel].default.type, d.files[P.status].default, d.files[P.profile].useUserProfileBannerBackgroundColor, d.files[P.main].default.type, d.files[P.width].default,
+    d.files[P.you].default, d.files[P.youBar].default.type, d.files[P.colors].useUserProfileColors, d.files[P.styles].default, d.files[P.styles].useUserProfileCardRadius, d.files[P.buttons].default, d.files[P.badgeSheet].default];
 const row = (env, author = "1", more = {}) => new env.discord.RowManager().generate({ rowType: 1, message: { author: { id: author } }, ...more });
 const glassIn = tree => all(tree, n => n.type === "View" && flat(n.props.style).zIndex === -1);
 const bodyOf = tree => flat(all(glassIn(tree), n => n.key === "body")[0].props.style).backgroundColor;
@@ -942,11 +970,11 @@ test("dock: the Read all button is one line and still calls its plugin", () => {
 test("dock: switching it off and on takes effect at once, and off is Discord's own layout", () => {
     const plain = mount(createElement(makeDiscord().files[P.main].default, {})).tree;
     const env = boot({ servers: makeServers(LIST) }), page = home(env);
-    env.press("Server dock", false);
+    env.press("Show the server dock", false);
     assert.equal(railIn(page.render()), 1);
     assert.equal(sideOf(page.tree).props.children, "list 318");
     assert.deepEqual(sideOf(page.tree).props.style, sideOf(plain).props.style);
-    env.press("Server dock", true);
+    env.press("Show the server dock", true);
     assert.equal(railIn(page.render()), 0);
     env.plugin.onUnload();
     assert.equal(railIn(page.render()), 1, "turning Dewglass off brings the list back without a reload");
@@ -975,7 +1003,7 @@ test("dock: the end of a list can be scrolled above it, and only while it is sho
     assert.equal(list().insetEnd, 100);
     home(env);
     assert.deepEqual([list().insetEnd, list().scrollIndicatorInsetBottom], [192, 182]);
-    env.press("Server dock", false);
+    env.press("Show the server dock", false);
     assert.equal(list().insetEnd, 100);
 });
 test("dock: whatever is missing, Discord's own list stays", () => {
@@ -1019,6 +1047,88 @@ const EVERY = LIST.map(g => g.id).join();
 const later = [];
 const slow = (name, fn) => later.push([name, fn]);
 
+// ---- Folders without the dock ----
+test("folders: the dock switch never saves or changes folders, and the organizer opens without it", () => {
+    const servers = makeServers(LIST, FOLDERS), before = JSON.stringify(servers.now()), env = boot({ servers }), page = home(env);
+    [false, true, false].forEach(value => { env.press("Show the server dock", value); page.render(); });
+    assert.equal(railIn(page.tree), 1, "Discord's own list is back"); assert.equal(env.store.areas.dock, false);
+    assert.equal(servers.saves.length, 0); assert.equal(JSON.stringify(servers.now()), before);
+    const tool = organizer(env); assert(tool.find("Work"));
+    tool.tap("Suggest folders").tap("Review changes"); assert(tool.has("New folder: Gaming"));
+});
+slow("folders: with the dock off the organizer still saves, and undo and the dock still work", async () => {
+    const servers = makeServers(LIST, FOLDERS), env = boot({ servers, store: { areas: { dock: false } } });
+    const tool = organizer(env).tap("Suggest folders").tap("Review changes");
+    tool.find("Apply to my Discord account").props.onPress(); await settle();
+    assert.equal(servers.saves.length, 1);
+    const after = JSON.stringify(servers.now()); assert(after.includes("Gaming"));
+    env.press("Show the server dock", true); env.press("Show the server dock", false);
+    assert.equal(servers.saves.length, 1); assert.equal(JSON.stringify(servers.now()), after);
+});
+test("folders: the dock switch is in the Servers group, once, next to the organizer, and says folders are kept", () => {
+    const tree = boot().settings().tree, found = all(tree, n => typeof n.type === "string" && n.props.label === "Show the server dock");
+    assert.equal(found.length, 1); assert(/folders stay exactly as they are/.test(found[0].props.subLabel));
+    const group = all(tree, n => n.props && n.props.title === "Servers")[0];
+    assert(all(group, n => n.props.label === "Show the server dock").length && all(group, n => n.props.label === "Organize servers into folders").length);
+});
+// ---- Profile page ----
+const you = (env, props = {}) => mount(createElement(env.files[P.you].default, props)).tree;
+const bannerOf = tree => all(tree, n => n.type === "Animated" && n.props.children.length === 3)[0].props.children;
+const fillOf = tree => flat(bannerOf(tree)[0].props.style).backgroundColor;
+test("profile: a near-black banner gets the preset's glow and melts into the page, saved black included", () => {
+    const env = boot({ store: { preset: "dusk" } });
+    [{}, { primaryColor: 0x151313 }].forEach(profile => {
+        const parts = bannerOf(you(env, { profile }));
+        assert.equal(flat(parts[0].props.style).backgroundColor, "#422b7d"); assert.equal(parts[1].type, "Image"); assert(/^data:image\/png/.test(parts[1].props.source.uri)); assert.equal(parts[2].type, "ScrollBlur");
+    });
+});
+test("profile: colors, pictures and Nitro themes people chose stay", () => {
+    const env = boot({ store: { preset: "dusk" } });
+    assert.equal(fillOf(you(env, { profile: { primaryColor: 0xc04488 } })), "#c04488");
+    const picture = bannerOf(you(env, { picture: "mine" })); assert.equal(picture[1].props.source, "mine");
+    const nitro = you(env, { profile: { primaryColor: 0x101010, secondaryColor: 0x202020, themeColors: [0x101010, 0x202020] } });
+    assert.equal(fillOf(nitro), "#101010"); assert.equal(bannerOf(nitro)[1], null); assert.equal(glassIn(nitro).length, 0);
+    assert.equal(env.files[P.profile].useUserProfileBannerBackgroundColor({ user: { id: "2" }, displayProfile: { primaryColor: 0 } }), 0, "someone else's black stays");
+});
+test("profile: frosted bar, room below the last card, glass cards", () => {
+    const env = boot({ store: { preset: "dusk" } }), tree = you(env);
+    assert.equal(all(tree, n => n.type === "Scroll")[0].props.contentContainerStyle.paddingBottom, 128);
+    const bar = all(tree, n => n.type === "View" && flat(n.props.style || {}).marginBottom === 24)[0];
+    assert.equal(flat(bar.props.style).backgroundColor, "transparent"); assert.equal(bar.props.children.length, 4); assert(all(bar, n => n.type === "NativeBlur").length);
+    const colors = env.files[P.colors].useUserProfileColors({}); assert.equal(colors.containerBackground, "#422b7d66"); assert.equal(colors.avatarBackground, "#111111");
+    assert.equal(env.files[P.styles].default().card.borderRadius, 20); assert.equal(env.files[P.styles].default(), env.files[P.styles].default(), "same object every time");
+});
+test("profile: Edit Profile is a quiet button, other buttons are left alone", () => {
+    const env = boot(), Buttons = env.files[P.buttons].default, edit = createElement("Button", { variant: "primary", icon: createElement("Pencil", { color: "#ffffff" }) });
+    const quiet = Buttons({ secondaryButton: edit }).props.children; assert.equal(quiet.props.variant, "secondary"); assert.notEqual(quiet.props.icon.props.color, "#ffffff");
+    assert.equal(Buttons({ primaryButton: "x", secondaryButton: edit }).props.children, edit);
+});
+test("profile: text on glass cards is readable in every preset", () => {
+    const lum = c => c.map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const rgb = x => [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16));
+    ["dew", "dusk", "moss", "ember", "ink", "frost"].forEach(preset => {
+        const env = boot({ store: { preset } }), light = preset === "frost", card = env.files[P.colors].useUserProfileColors({}).containerBackground;
+        const ground = rgb(env.theme().raw["NEUTRAL_" + (light ? 4 : 90)]), a = parseInt(card.slice(7), 16) / 255, on = rgb(card).map((v, i) => v * a + ground[i] * (1 - a));
+        const x = lum(on), y = lum(rgb(light ? "#4a566a" : "#aab5c6")), ratio = (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+        assert(ratio >= 4.5, preset + " " + ratio);
+    });
+});
+test("profile: switched off or changed by Discord, the page is Discord's own", () => {
+    const env = boot(); env.press("Profile page", false);
+    const tree = you(env); assert.equal(fillOf(tree), "#151313"); assert.equal(glassIn(tree).length, 0); assert.equal(all(tree, n => n.type === "Scroll")[0].props.contentContainerStyle.paddingBottom, 88);
+    const discord = makeDiscord(); discord.files[P.you].default = () => createElement("NewPage", {}); discord.files[P.youBar].default.type = () => null; discord.files[P.badgeSheet].default = () => null;
+    const other = boot({ discord }); assert.equal(you(other).type, "NewPage"); assert.equal(other.files[P.youBar].default.type({}), null); assert.equal(other.files[P.badgeSheet].default({}), null);
+});
+// ---- Custom badges ----
+test("badges: added badges are listed below Discord's own, for looking only", () => {
+    const env = boot({ distraBadges: [{ id: "distra-badge-1-0", description: "Distra Developer", icon: "a.png" }, { id: "x", description: "Cat" , icon: "b.png" }] });
+    const tree = mount(createElement(env.files[P.badgeSheet].default, {})).tree, words = texts(tree).join();
+    assert.equal(all(tree, n => n.type === "Grid").length, 1); assert(words.includes("Custom badges") && words.includes("Distra Developer") && words.includes("Cat"));
+    assert(all(tree, n => n.type === "Image").some(n => n.props.source.uri === "https://badge.test/a.png")); assert(!all(tree, n => n.props.onPress).length);
+});
+test("badges: without added badges, or without Discord's badge list, the sheet is as it was", () => {
+    [{}, { missing: [P.badges] }].forEach(opt => { const tree = mount(createElement(boot(opt).files[P.badgeSheet].default, {})).tree; assert.equal(texts(tree).join(), ""); assert.equal(all(tree, n => n.type === "Grid").length, 1); });
+});
 test("organizer: opening, choosing and suggesting never saves", () => {
     const servers = makeServers(LIST, FOLDERS), page = organizer(boot({ servers }));
     page.tap("Suggest folders").tap("Review changes");

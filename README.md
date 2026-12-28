@@ -4,7 +4,7 @@ Gives Discord on your iPhone a clean glass look: floating glass bars, calm wallp
 
 **Only you see the look.** Your messages are not changed, and nothing on your Discord account is, with one exception you start yourself: server folders you make in the organizer and then apply.
 
-> **Version 2.2.1 has not been tried on a real iPhone yet.** It fixes what a screenshot of 2.2.0 on an iPhone showed, and passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
+> **Version 2.3.0 has not been tried on a real iPhone yet.** It passes checks in a simulated Discord, built from the source of Discord 354.6. If something looks wrong, [send a screenshot of the Status section](https://github.com/kkaixzz/distra-dewglass/issues).
 
 ## Install
 
@@ -33,7 +33,9 @@ Opening the address in a browser shows an error. That is normal: it is a folder,
 | Cards and lists | Solid cards with one corner size and hairline edges |
 | Sheets | Panels that slide up get a glass background |
 | Buttons | Clear accent colors and quiet edges. Their shape stays the same |
-| Colors | Text, backgrounds and accent across the whole app. The clock and battery are light on dark presets, and a black or grey profile banner gets a color of the preset |
+| Colors | Text, backgrounds and accent across the whole app. The clock and battery are light on dark presets |
+| Profile page | A soft banner that melts into the page, glass cards, a quieter Edit Profile button and a frosted bar. Your banner pictures, colorful banners and Nitro theme stay. A plain black or grey banner gets the color of the preset. Needs Colors to be on |
+| Your badges | Badges that Distra or a plugin adds are listed below Discord's own. They cannot be moved or hidden there |
 | Chat wallpaper | One soft gradient behind the header, the messages and the chat input |
 | Server and channel lists | The same soft glow behind your lists, at half strength so names stay readable |
 | Tint my messages | A light tint and a colored line on messages you sent |
@@ -43,7 +45,7 @@ Each area has its own switch. There are six presets (Dew, Dusk, Moss, Ember, Ink
 
 ## Server dock
 
-Swipe the row sideways, tap to open, hold a server or folder for its menu. It shows mentions, unread servers and active voice chats. If you prefer the icons down the left side, turn off **Server dock**: the list goes back at once.
+Swipe the row sideways, tap to open, hold a server or folder for its menu. It shows mentions, unread servers and active voice chats. If you prefer the icons down the left side, turn off **Show the server dock** under **Servers**: the list goes back at once. Your folders are not touched, and the organizer below works with the dock on or off.
 
 If something it needs is missing, or it crashes, Discord's own list stays or comes back by itself. It also steps aside on iPad and while the **Server Drawer** plugin is on, because both use the same place. To drag servers into another order, turn the dock off for a moment.
 

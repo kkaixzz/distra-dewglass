@@ -20,7 +20,7 @@
     //   - One hairline edge and one soft sheen per surface. No shadows under see-through layers.
     //   - Corners come from RADIUS and nowhere else.
 
-    var VERSION = "2.2.1";
+    var VERSION = "2.3.0";
     var THEME_ID = "dewglass";
     /** The id Distra gives a theme that a plugin applies. */
     var OUR_THEME = "plugin:" + THEME_ID;
@@ -47,13 +47,14 @@
         ["colors", "Colors", "Text, backgrounds and accent across the app"],
         ["wallpaper", "Chat wallpaper", "One soft gradient from the top of a chat to the bottom"],
         ["lists", "Server and channel lists", "The same soft glow behind your lists"],
-        ["dock", "Server dock", "Server icons in a glass row above the bar, not down the left side"],
+        ["dock", "Show the server dock", "Off brings back Discord's list on the left. Your folders stay exactly as they are."],
         ["tabBar", "Floating bar", "The bar at the bottom of the main screen"],
         ["chatInput", "Chat input", "The box you type in"],
         ["headers", "Headers", "The bar at the top of screens"],
         ["cards", "Cards and lists", "Cards and settings groups"],
         ["sheets", "Sheets", "Panels that slide up"],
         ["buttons", "Buttons", "Colors and edges of buttons"],
+        ["profile", "Profile page", "Soft banner, glass cards and a frosted bar. Uses Colors"],
         ["messages", "Tint my messages", "A light tint behind messages you sent"]
     ];
 
@@ -100,7 +101,14 @@
         chatIcon: "design/components/Icon/native/redesign/generated/ChatIcon.tsx",
         plusIcon: "design/components/Icon/native/redesign/generated/CirclePlusIcon.tsx",
         folderIcon: "design/components/Icon/native/redesign/generated/FolderIcon.tsx",
-        saveFolders: "actions/UserSettingsActionCreators.tsx"
+        saveFolders: "actions/UserSettingsActionCreators.tsx",
+        profilePage: "modules/main_tabs_v2/native/tabs/you/YouScreen.tsx",
+        profileBar: "modules/main_tabs_v2/native/tabs/you/YouBannerDecorations.tsx",
+        profileColors: "modules/user_profile/hooks/native/useUserProfileColors.tsx",
+        profileStyles: "modules/user_profile/native/UserProfileSharedStyles.tsx",
+        profileButtons: "modules/user_profile/native/UserProfileTextButtonGroup.tsx",
+        badgeSheet: "modules/badges/native/CustomizeBadgesSheet.tsx",
+        badgeList: "modules/user_profile/hooks/useBadges.tsx"
     };
 
     var running = false;
@@ -469,6 +477,7 @@
             set(["TABLEROW_BACKGROUND_DEFAULT", "CARD_BACKGROUND_DEFAULT", "CARD_SECONDARY_BACKGROUND_DEFAULT"], look.surface);
             set(["TABLEROW_BACKGROUND_PRESSED", "CARD_SECONDARY_BACKGROUND_ACTIVE"], look.raised);
         }
+        if (profileOn()) set(["CARD_MUTED_BG"], profileCard());
         if (on("sheets")) set(["MOBILE_ACTIONSHEET_BACKGROUND"], look.light ? look.ground : look.body);
         if (on("buttons")) {
             var button = toHsl(look.button);
@@ -513,7 +522,7 @@
             return;
         }
         try {
-            var wanted = AREAS.some(function (area) { return area[0] !== "messages" && area[0] !== "lists" && area[0] !== "dock" && on(area[0]); });
+            var wanted = AREAS.some(function (area) { return area[0] !== "messages" && area[0] !== "lists" && area[0] !== "dock" && area[0] !== "profile" && on(area[0]); });
             if (!wanted) {
                 restoreTheme();
                 themeState = "not needed";
@@ -748,6 +757,130 @@
                 if (next !== height[0]) height[1](next);
             }
         }, h(RN.Image, { source: source, resizeMode: "stretch", fadeDuration: 0, style: fillStyle({ width: "100%", height: "100%" }) }));
+    }
+
+    // ------------------------------------------------------------------
+    // Profile page
+
+    /** The profile's colors only fit together with the preset's own background and text. */
+    function profileOn() { return on("profile") && on("colors"); }
+    /** Set by Discord's color hook: this profile has a Nitro theme of its own, which is kept as it is. */
+    var ownProfileTheme = false;
+    function profileCard() { return look.light ? alpha("#ffffff", 0.72) : alpha(look.preset.wall[0], 0.4); }
+
+    /**
+     * Lies on a banner that is one plain color and lets it melt into the page. With `whole` it also is the
+     * banner: the two glows of the preset, side by side.
+     */
+    function bannerPicture(whole) {
+        var ground = toRgb(look.ground), from = toRgb(look.preset.wall[0]), to = toRgb(look.preset.wall[1]);
+        var raw = [], width = whole ? 40 : 1, rows = 64;
+        for (var y = 0; y < rows; y++) {
+            raw.push(0);
+            var step = clamp((y / (rows - 1) - 0.3) / 0.7, 0, 1), solid = step * step * (3 - 2 * step);
+            for (var x = 0; x < width; x++) {
+                var across = x / Math.max(1, width - 1), dither = ((x * 5 + y * 3) % 8) / 8 - 0.44;
+                for (var i = 0; i < 3; i++) {
+                    var color = from[i] + (to[i] - from[i]) * across;
+                    raw.push(whole ? clamp(Math.round(color + (ground[i] - color) * solid + dither), 0, 255) : ground[i]);
+                }
+                raw.push(whole ? 255 : Math.round(255 * solid));
+            }
+        }
+        return png(width, rows, true, raw);
+    }
+
+    function bannerLayer(whole) {
+        return perLook("banner" + whole, function () {
+            return h(Native().Image, { key: "dewglass", source: { uri: bannerPicture(whole) }, resizeMode: "stretch", fadeDuration: 0, accessible: false, style: fillStyle({ width: "100%", height: "100%" }) });
+        });
+    }
+
+    /** Room below the last card, on top of what Discord leaves. Its own amount ends behind the floating bar. */
+    var PROFILE_ROOM = 40;
+    var roomStyles = new WeakMap();
+    function withRoom(style) {
+        var known = roomStyles.get(style);
+        if (!known) roomStyles.set(style, known = Object.assign({}, style, { paddingBottom: style.paddingBottom + PROFILE_ROOM }));
+        return known;
+    }
+
+    /** Discord's own profile screen -> the same screen with the soft banner. Kept, so React sees one component. */
+    var softProfiles = new WeakMap();
+    function softProfile(Screen) {
+        var known = softProfiles.get(Screen);
+        if (known) return known;
+        function SoftProfile(props) {
+            var element = Screen(props);
+            if (!element || !on("profile")) return element;
+            return attempt("Profile page", function () {
+                var clone = ReactLib().cloneElement, themed = false;
+                var next = replaceFirst(element, function (part) {
+                    if (part.primaryColor != null && part.secondaryColor != null) themed = true;
+                    return typeof part.onScroll === "function" && !!part.contentContainerStyle && typeof part.contentContainerStyle.paddingBottom === "number";
+                }, function (list) { return clone(list, { contentContainerStyle: withRoom(list.props.contentContainerStyle) }); }, 0);
+                if (themed || !on("colors")) return next;
+                return replaceFirst(next, function (part) { return !!bannerFill(part); }, function (banner) {
+                    var parts = banner.props.children, fill = bannerFill(banner.props);
+                    // A picture someone chose as banner is never touched.
+                    if (parts[1]) return banner;
+                    var layer = bannerLayer(fill.toLowerCase() === look.preset.wall[0]);
+                    return clone(banner, { children: [parts[0], layer].concat(parts.slice(2)) });
+                }, 0);
+            }) || element;
+        }
+        softProfiles.set(Screen, SoftProfile);
+        return SoftProfile;
+    }
+
+    /** The plain color in Discord's banner: its first layer, below the picture and the blur. */
+    function bannerFill(props) {
+        var parts = props.children, style = Array.isArray(parts) && parts.length === 3 && parts[0] && parts[0].props && !parts[0].props.children && parts[0].props.style;
+        var color = Array.isArray(style) && style.length === 2 && style[1] && Object.keys(style[1]).length === 1 && style[1].backgroundColor;
+        return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color : null;
+    }
+
+    var cardStyles = new WeakMap();
+    function profileStyles(styles) {
+        var known = cardStyles.get(styles);
+        if (!known) cardStyles.set(styles, known = Object.assign({}, styles, { card: Object.assign({}, styles.card, { borderRadius: RADIUS.card }) }));
+        return known;
+    }
+
+    /**
+     * Badges that Distra and plugins add. Discord's sheet is drawn from its official catalogue, so they are
+     * missing there. Asking the profile's own badge list with no official badges leaves exactly the added ones.
+     */
+    function customBadges(id) {
+        var list = byPath(FILES.badgeList), store = metro.findByStoreName("UserProfileStore");
+        if (!list || typeof list.default !== "function" || !id) return [];
+        var profile = store && store.getUserProfile ? store.getUserProfile(id) : null;
+        var badges = list.default(Object.assign({}, profile, { userId: id, getBadges: function () { return []; } }));
+        return Array.isArray(badges) ? badges.filter(function (badge) { return badge && badge.id && badge.icon; }) : [];
+    }
+
+    /** Only shows them. They are not Discord's, so they cannot be moved or hidden, and nothing is saved. */
+    function CustomBadges() {
+        var RN = Native(), badges = customBadges(currentUserId());
+        if (!badges.length) return null;
+        var icons = metro.findByProps("getProfileBadgeIconUrl"), dark = !on("colors") || !look.light;
+        // Without our colors the sheet follows Discord's own light or dark setting.
+        if (!on("colors")) { var themeStore = metro.findByStoreName("ThemeStore"); dark = !themeStore || themeStore.theme !== "light"; }
+        var text = dark ? "#f4f7fb" : "#10192a", faint = dark ? "#aab5c6" : "#4a566a";
+        return h(RN.View, { style: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16 } },
+            h(RN.Text, { key: "title", accessibilityRole: "header", style: { color: text, fontSize: 16, fontWeight: "600" } }, "Custom badges"),
+            h(RN.Text, { key: "note", style: { color: faint, fontSize: 13, lineHeight: 18, marginTop: 4, marginBottom: 12 } }, "Added by Distra or a plugin. Discord does not know them, so they cannot be moved or hidden here."),
+            h(RN.View, { key: "list", style: { gap: 8 } }, badges.map(function (badge) {
+                var name = String(badge.description || "Custom badge");
+                var url = icons ? attempt("Badge picture", function () { return icons.getProfileBadgeIconUrl(badge); }) : null;
+                return h(RN.View, {
+                    key: String(badge.id), accessible: true, accessibilityLabel: name,
+                    style: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingHorizontal: 16, paddingVertical: 8, borderRadius: RADIUS.card, borderWidth: hairline(), borderColor: alpha(text, 0.16), backgroundColor: alpha(text, 0.06) }
+                },
+                    typeof url === "string" ? h(RN.Image, { key: "icon", source: { uri: url }, resizeMode: "contain", style: { width: 28, height: 28 } }) : null,
+                    h(RN.Text, { key: "name", numberOfLines: 2, style: { color: text, fontSize: 15, flex: 1 } }, name));
+            }))
+        );
     }
 
     var CLEAR = { backgroundColor: "transparent" };
@@ -1063,14 +1196,66 @@
             return ReactLib().cloneElement(element, { barStyle: style });
         });
 
-        hook("colors", "Profile banner", "after", fromFile(FILES.profileColor, "useUserProfileBannerBackgroundColor"), function (args, color) {
-            var profile = args[0] && args[0].displayProfile;
-            // A color the person chose is always kept.
-            if (typeof color !== "number" || (profile && profile.primaryColor != null)) return undefined;
+        hook("profile", "Profile banner", "after", fromFile(FILES.profileColor, "useUserProfileBannerBackgroundColor"), function (args, color) {
+            var asked = args[0] || {}, profile = asked.displayProfile;
+            if (typeof color !== "number" || !on("colors")) return undefined;
+            if (profile && profile.primaryColor != null) {
+                // A saved color is kept. Only on your own profile, a plain black or grey one gives way to the
+                // preset: Discord fills the whole banner with it. A Nitro theme always stays.
+                if (profile.themeColors && profile.themeColors.length) return undefined;
+                if (!asked.user || String(asked.user.id) !== currentUserId()) return undefined;
+            }
             var parts = toHsl("#" + ("00000" + (color & 0xffffff).toString(16)).slice(-6));
-            // Without one, Discord guesses from the avatar. A dark or grey picture then gives a dead black box.
+            // Without a saved color, Discord guesses from the avatar. A dark picture then gives a dead black box.
             if (parts[1] >= 0.12 && parts[2] >= 0.12) return undefined;
             return parseInt(look.preset.wall[0].slice(1), 16);
+        });
+
+        hook("profile", "Profile page", "after", fromFile(FILES.profilePage, "default"), function (args, element) {
+            if (!element || typeof element.type !== "function" || !element.props || !element.props.user) return undefined;
+            return h(softProfile(element.type), Object.assign({ key: element.key }, element.props));
+        });
+
+        hook("profile", "Profile colors", "after", fromFile(FILES.profileColors, "useUserProfileColors"), function (args, colors) {
+            var asked = args[0] || {};
+            ownProfileTheme = asked.primaryColor != null && asked.secondaryColor != null;
+            if (ownProfileTheme || !on("colors") || !colors) return undefined;
+            return Object.assign({}, colors, { containerBackground: profileCard(), containerBorderColor: look.edge });
+        });
+
+        hook("profile", "Profile cards", "after", fromFile(FILES.profileStyles, "default"), function (args, styles) {
+            return styles && styles.card ? profileStyles(styles) : undefined;
+        });
+
+        hook("profile", "Profile card corners", "after", fromFile(FILES.profileStyles, "useUserProfileCardRadius"), function () { return RADIUS.card; });
+
+        hook("profile", "Edit Profile button", "before", fromFile(FILES.profileButtons, "default"), function (args) {
+            var props = args[0], button = props && props.secondaryButton, clone = ReactLib().cloneElement;
+            if (!button || props.primaryButton || ownProfileTheme || !on("colors") || !button.props || button.props.variant !== "primary") return undefined;
+            var icon = button.props.icon;
+            return withProps(args, { secondaryButton: clone(button, { variant: "secondary", icon: icon && icon.props ? clone(icon, { color: look.accentText }) : icon }) });
+        });
+
+        hook("profile", "Profile bar", "after", fromFile(FILES.profileBar, "default"), function (args, element) {
+            if (ownProfileTheme || !on("colors")) return undefined;
+            var next = replaceFirst(element, function (props) {
+                return !!props.style && props.style.flexDirection === "row" && props.style.backgroundColor != null && Array.isArray(props.children);
+            }, function (bar) {
+                // The glass is the first part, not a layer below: iOS would draw that behind the page.
+                return ReactLib().cloneElement(bar, {
+                    style: [bar.props.style, { backgroundColor: "transparent", borderColor: "transparent", borderRadius: RADIUS.card }],
+                    children: [glass(RADIUS.card, 40, { inOrder: true, minOpacity: 0.84 })].concat(bar.props.children)
+                });
+            }, 0);
+            return next === element ? undefined : next;
+        });
+
+        hook("profile", "Custom badges", "after", fromFile(FILES.badgeSheet, "default"), function (args, element) {
+            var list = element && element.props && element.props.children;
+            if (!list || Array.isArray(list) || !list.props || !list.props.children) return undefined;
+            var clone = ReactLib().cloneElement;
+            var more = h(Boundary, { key: "dewglass", onFail: function (error) { note("Custom badges", error); } }, h(CustomBadges, {}));
+            return clone(element, { children: clone(list, {}, list.props.children, more) });
         });
 
         hook("messages", "My messages", "after", function () {
@@ -2041,6 +2226,7 @@
             if (ui && Switch) return h(Switch, { key: key, label: title, subLabel: detail, value: value, onValueChange: onChange });
             return row(key, title + ": " + (value ? "On" : "Off"), detail, function () { onChange(!value); });
         }
+        var dockArea = AREAS.filter(function (area) { return area[0] === "dock"; })[0];
         function chip(key, title, chosen, onPress, color) {
             return h(RN.TouchableOpacity, {
                 key: key, onPress: onPress, accessibilityRole: "button", accessibilityLabel: title, accessibilityState: { selected: chosen },
@@ -2121,9 +2307,10 @@
                 style: { color: text, fontSize: 16, minHeight: 48, borderRadius: RADIUS.control, backgroundColor: alpha(faint, 0.12), paddingHorizontal: 16, paddingVertical: 12 }
             })),
             group("servers", "Servers", [
+                toggle("dock", dockArea[1], dockArea[2], store.areas.dock !== false, change(function (value) { store.areas.dock = value; })),
                 row("organize", "Organize servers into folders", "Select several at once or start from a suggestion. You review it before anything is saved.", function () { organizing[1](true); })
             ]),
-            group("areas", "Areas", AREAS.map(function (area) {
+            group("areas", "Areas", AREAS.filter(function (area) { return area !== dockArea; }).map(function (area) {
                 return toggle(area[0], area[1], area[2], store.areas[area[0]] !== false, change(function (value) { store.areas[area[0]] = value; }));
             })),
             group("extras", "Extras", [

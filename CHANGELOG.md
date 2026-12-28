@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.3.0
+
+Folders without the dock, a new profile page and custom badges. Your settings are kept.
+
+- **Folders without the dock:** "Show the server dock" now sits in the Servers group, next to the folder organizer. Off brings back Discord's normal list on the left. It never changes your folders, and the organizer works either way
+- **Profile page:** a soft banner that melts into the page instead of ending in a hard edge, glass cards with one corner size, a quieter Edit Profile button and a frosted bar with room below the last card. It has its own switch
+- **The black banner is fixed at its likely cause:** Dewglass kept every saved banner color, a plain black one included. On your own profile a plain black or grey color now gives way to the preset. Colorful banners, banner pictures and Nitro themes stay
+- **Custom badges:** badges that Distra or a plugin adds are listed at the end of the "Your badges" sheet. They can be looked at there, not moved or hidden, because Discord does not know them
+
+Tested in a simulated Discord only. 2.3.0 is not confirmed on a real iPhone yet.
+
 ## 2.2.1
 
 Fixes for what a screenshot of 2.2.0 on an iPhone showed. Your settings are kept.
