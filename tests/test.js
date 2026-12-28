@@ -1533,6 +1533,9 @@ test("backgrounds: disabled by default and a failed launch disables the feature"
     assert.equal(all(tree, n => n.props.label === "Browse backgrounds").length, 1);
     const crash = boot({ store: { communityBackgrounds: true, background: { ...LINK }, myBackgrounds: store.myBackgrounds, booting: true, enabled: true } });
     assert.equal(crash.store.communityBackgrounds, false); assert.equal(crash.store.background, null); assert.deepEqual(crash.store.myBackgrounds, store.myBackgrounds);
+    const settingsCrash = boot({ store: saved(LINK, { myBackgrounds: store.myBackgrounds, settingsOpening: true }) });
+    assert.equal(settingsCrash.store.communityBackgrounds, false); assert.equal(settingsCrash.store.background, null);
+    assert.equal(settingsCrash.store.backgroundCrashRecovery, true); assert.deepEqual(settingsCrash.store.myBackgrounds, store.myBackgrounds);
 });
 
 const STARTERS = ["Night Rain", "Rolling Fog", "Old Cemetery", "Misty Forest", "Starry Night", "First Snow", "Embers", "Moonlit Graves", "Pine Ridge", "Quiet Moon"];
@@ -1601,7 +1604,7 @@ test("backgrounds: the editor says what is wrong and on which line", () => {
     const b = backgrounds(); b.tap("Create"); b.tap("Start with a scene"); assert.equal(b.said(), "The code is fine.");
     for (const [text, part] of [["", "start with {"], ["[]", "start with {"], ["{\n\"name\": \"A\"\n\"colors\": []}", "Line 3: a comma or } is missing"], ["{\n\"name\": \"A,\n}", "Line 2: this text has no closing quote"], ["{\"name\": A}", "has to be in \"quotes\""], ["{\"name\": \"A\",}", "comma too many"], ["{\"name\": \"A\"} x", "after the last }"], ["{\"name\": \"A\", \"colors\": [\"#123456\"", "missing"],
         ["{\"name\": \"A\", \"name\": \"B\"}", "there twice"], ["{\"__proto__\": {}}", "cannot be used"], ["{\"name\": \"A\"}", "\"colors\" is missing"], [sceneCode({ colors: ["red"] }), "#1b2a3c"], [sceneCode({ colors: Array(6).fill("#123456") }), "5 items at most"], [sceneCode({ name: " " }), "Give your background a name"], [sceneCode({ name: "x".repeat(41) }), "40 characters"], [sceneCode({ script: "x" }), "\"script\" is not known"],
-        [sceneCode({ layers: [{ kind: "constructor" }] }), "Layer 1: \"kind\" has to be one of"], [sceneCode({ layers: [{ kind: "rain" }, { kind: "rain", amount: 9 }] }), "from 0 to 1"], [sceneCode({ layers: [{ kind: "moon", amount: 1 }] }), "not known in a layer of the kind moon"], [sceneCode({ layers: Array(9).fill({ kind: "hills" }) }), "8 items at most"], [sceneCode({ layers: Array(5).fill({ kind: "rain" }) }), "4"], [sceneCode({ type: "toString" }), "scene, image, gif or video"], ["{" + " ".repeat(8000) + "}", "too long"], ["{\"a\":" + "[".repeat(50), "too many brackets"]]) {
+        [sceneCode({ layers: [{ kind: "constructor" }] }), "Layer 1: \"kind\" has to be one of"], [sceneCode({ layers: [{ kind: "rain" }, { kind: "rain", amount: 9 }] }), "from 0 to 1"], [sceneCode({ layers: [{ kind: "moon", amount: 1 }] }), "not known in a layer of the kind moon"], [sceneCode({ layers: Array(9).fill({ kind: "hills" }) }), "8 items at most"], [sceneCode({ layers: Array(5).fill({ kind: "rain" }) }), "4"], [sceneCode({ type: "toString" }), "scene or image"], ["{" + " ".repeat(8000) + "}", "too long"], ["{\"a\":" + "[".repeat(50), "too many brackets"]]) {
         b.write(text); assert(b.said().includes(part), JSON.stringify(text.slice(0, 80)) + " said " + b.said());
     }
     b.write(sceneCode().replace(/"/g, "\u201c")); assert.equal(b.said(), "The code is fine.", "curly quotes of the iPhone keyboard"); b.tap("Save"); assert.equal(b.store.myBackgrounds[0].back.name, "Mine");
