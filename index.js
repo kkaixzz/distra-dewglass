@@ -24,7 +24,9 @@
     //   - One hairline edge and one soft sheen per surface. No shadows under see-through layers.
     //   - Corners come from RADIUS and nowhere else.
 
-    var VERSION = "2.6.0";
+    var VERSION = "2.6.1";
+    /** Community backgrounds stay completely dormant until explicitly enabled. */
+    function backgroundsEnabled() { return store.communityBackgrounds === true; }
     var THEME_ID = "dewglass";
     /** The id Distra gives a theme that a plugin applies. */
     var OUR_THEME = "plugin:" + THEME_ID;
@@ -332,7 +334,7 @@
             mine: alpha(wash, light ? 0.08 : 0.13),
             wall: [ground, neutral(p, light ? 6 : 94)].concat(p.wall),
             /** The background someone chose instead of the wallpaper of the preset, or null. */
-            back: chosenBackground()
+            back: backgroundsEnabled() ? chosenBackground() : null
         };
     }
 
@@ -1326,11 +1328,6 @@
 
         hook("settingsScreen", "Settings header", "after", fromFile(FILES.settingsNav, "default"), function (args, element) {
             return glassScreens(element);
-        });
-
-        hook("settingsScreen", "Row for backgrounds", "after", fromFile(FILES.settingBuilders, "createList"), function (args) {
-            pinRow(args[0] && args[0].sections);
-            return undefined;
         });
 
         hook("settings", "Settings search", "before", fromFile(FILES.searchBar, "SearchBar"), function (args) {
@@ -2881,7 +2878,7 @@
 
     /** What is saved can come from an older version or another phone, so it is checked again at every start. */
     function chosenBackground() {
-        if (!store.background) return null;
+        if (!backgroundsEnabled() || !store.background) return null;
         return attempt("Background", function () {
             var saved = copyOf(store.background);
             return cleanBackground(saved, saved.file);
@@ -3210,7 +3207,7 @@
         return clocks[key];
     }
     function canMove() { var motion = Native().Animated; return !!motion && !!motion.Value && !!motion.View && typeof motion.loop === "function"; }
-    function motionOn() { return running && awake && store.moveBackground !== false && canMove() && !calm(); }
+    function motionOn() { return backgroundsEnabled() && running && awake && store.moveBackground !== false && canMove() && !calm(); }
     function runClocks() {
         var go = motionOn(), motion = Native().Animated;
         Object.keys(clocks).forEach(function (key) {
@@ -3871,7 +3868,7 @@
     function stop() {
         running = false;
         removeHooks();
-        stopClocks();
+        if (backgroundsEnabled()) stopClocks();
         // The main screen goes back to Discord's own layout by itself.
         dock = { parts: null, missing: "", failed: false, shown: false, state: "off", listeners: dock.listeners };
         dockChanged();
@@ -3924,6 +3921,7 @@
         set("accent", "", text);
         set("blur", true, bool);
         set("launchScreen", true, bool);
+        set("communityBackgrounds", false, bool);
         set("moveBackground", true, bool);
         set("dim", 0, function (v) { return typeof v === "number" && v >= 0 && v <= 0.95; });
         if (reset || !store.background || typeof store.background !== "object") store.background = null;
@@ -3977,7 +3975,8 @@
         var withDiscord = startedWithDiscord();
         if (store.booting === true && store.enabled) {
             store.safeMode = true;
-            // A heavy picture or video could be the reason. It stays in the list, but is not used at the next start.
+            // A failed launch must never retry the optional native background path.
+            store.communityBackgrounds = false;
             store.background = null;
         }
         store.booting = false;
@@ -4169,7 +4168,11 @@
                     h(RN.Text, { key: "name", style: { color: view.text, fontSize: 16, fontWeight: "600" } }, preset().title),
                     h(RN.Text, { key: "glass", style: { color: view.accentText, fontSize: 14, fontWeight: "500" } }, "Glass " + store.strength + "%"))),
             group("backgrounds", "Background", [
-                row("backgrounds", "Community Backgrounds", (view.back ? "Now: " + view.back.name : "Now: the wallpaper of your preset") + ". Rain, fog, your own pictures, videos and more.", function () { browsing[1](true); }, true)
+                toggle("backgrounds", "Community Backgrounds", "Optional scenes, pictures and videos. Off keeps this feature inactive.", backgroundsEnabled(), change(function (value) {
+                    store.communityBackgrounds = value;
+                    if (!value) stopClocks();
+                })),
+                backgroundsEnabled() ? row("backgrounds-page", "Browse backgrounds", (view.back ? "Now: " + view.back.name : "Using your preset wallpaper"), function () { browsing[1](true); }, true) : null
             ]),
             choices("presets", "Preset", Object.keys(PRESETS).map(function (id) {
                 return chip(id, PRESETS[id].title, store.preset === id, change(function () {
