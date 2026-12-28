@@ -1553,14 +1553,6 @@ const rested = store => ({ ...JSON.parse(JSON.stringify(store)), booting: false 
 const chatOf = env => mount(createElement(env.files[P.view].default, {}));
 const drawnBack = tree => all(tree, n => n.type === "View" && n.props.accessibilityElementsHidden);
 const sceneCode = more => JSON.stringify({ name: "Mine", colors: ["#101820", "#203040"], ...more });
-const MEDIA = { fast: "components_native/common/FastImage.tsx", video: "components_native/common/Video.tsx", picker: "modules/image/native/ImagePicker.tsx", folder: "../discord_common/js/packages/rtn-codegen/js/NativeFileModule.tsx", files: "utils/FileManagerUtils.native.tsx" };
-function withMedia(opt = {}) {
-    const discord = makeDiscord(opt), removed = opt.removed = [];
-    Object.assign(discord.files, { [MEDIA.fast]: { default: p => createElement("Fast", p) }, [MEDIA.video]: { VideoComponent: p => createElement("Film", p) }, [MEDIA.folder]: { default: { getConstants: () => ({ DocumentsDirPath: "/var/app 1/Documents" }) } },
-        [MEDIA.files]: { removeFile: (where, file) => { removed.push([where, file]); return Promise.resolve(); } }, [MEDIA.picker]: { default: { launchImageLibraryAsync: ask => { opt.asked = ask; return Promise.resolve(opt.picked); } } } });
-    opt.props = { ...opt.props, keepLocalCopy: { pick() { }, keepLocalCopy: ask => { opt.kept = ask; return Promise.resolve([opt.copyFails ? { status: "error" } : { status: "success", localUri: "file:///var/old/Documents/abc/" + ask.files[0].fileName }]); } } };
-    return Object.assign(opt, { discord });
-}
 const saved = (back, more) => ({ version: manifest.version, communityBackgrounds: true, background: back, ...more });
 const LINK = { name: "Cat", author: "", type: "image", url: "https://pics.test.org/cat.jpg" };
 
