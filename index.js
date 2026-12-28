@@ -4138,7 +4138,7 @@
                     h(RN.Text, { key: "name", style: { color: view.text, fontSize: 16, fontWeight: "600" } }, preset().title),
                     h(RN.Text, { key: "glass", style: { color: view.accentText, fontSize: 14, fontWeight: "500" } }, "Glass " + store.strength + "%"))),
             group("backgrounds", "Background", [
-                row("backgrounds", "Community Backgrounds", "Currently " + (backgroundsEnabled() ? "On" : "Off") + ". Tap to " + (backgroundsEnabled() ? "turn off" : "turn on") + " optional community scenes. Off keeps the feature inactive.", function () {
+                row("info", "Community Backgrounds", "Currently  + (backgroundsEnabled() ? "On" : "Off") + ". Tap to " + (backgroundsEnabled() ? "turn off" : "turn on") + " optional community scenes. Off keeps the feature inactive.", function () {
                     store.communityBackgrounds = !backgroundsEnabled();
                     if (!store.communityBackgrounds) stopClocks();
                     settingsChanged();
@@ -4146,7 +4146,7 @@
                 })
             ]),
             backgroundsEnabled() ? group("backgrounds-page", "Community backgrounds", [
-                row("backgrounds-browse", "Browse backgrounds", (view.back ? "Now: " + view.back.name : "Using your preset wallpaper"), function () { browsing[1](true); }, true)
+                row("info", "Browse backgrounds", (view.back ? "Now: " + view.back.name : "Using your preset wallpaper"), function () { browsing[1](true); }, true)
             ]) : null,
             choices("presets", "Preset", Object.keys(PRESETS).map(function (id) {
                 return chip(id, PRESETS[id].title, store.preset === id, change(function () {
