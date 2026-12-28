@@ -127,8 +127,7 @@
         imagePicker: "modules/image/native/ImagePicker.tsx",
         fileModule: "../discord_common/js/packages/rtn-codegen/js/NativeFileModule.tsx",
         fileTools: "utils/FileManagerUtils.native.tsx",
-        settingBuilders: "modules/settings/native/renderer/SettingBuilders.tsx"
-    };
+     };
 
     var running = false;
     var look = null;
@@ -1361,7 +1360,6 @@
     }
 
     function removeHooks() {
-        dropPinnedRow();
         unpatches.splice(0).reverse().forEach(function (unpatch) { attempt("Remove patch", unpatch); });
         Object.keys(hooks).forEach(function (label) { hooks[label].state = "off"; });
         made = {};
@@ -3229,7 +3227,7 @@
     }
     function stopClocks() {
         Object.keys(clocks).forEach(function (key) { clocks[key].users = 0; });
-        runClocks();
+        if (Object.keys(clocks).length) runClocks();
         clocks = {};
         pictures = {};
         pictureCount = 0;
@@ -3504,35 +3502,6 @@
             toast("GitHub could not open. The code is copied.");
         }
     }
-
-    // ---- The row in Discord's Settings ----
-
-    var PIN = "DEWGLASS_BACKGROUNDS", PAGE_ROUTE = "VendettaCustomPage", pinnedIn = null;
-    /**
-     * Distra collects rows of plugins in "Plugin Settings": a plugin adds its key to the Distra section (see keepPluginRowsApart
-     * in Distra's src/ui/settings). Without that section, that route or that navigator nothing is added.
-     */
-    function pinRow(sections) {
-        var home = Array.isArray(sections) && sections.filter(function (section) { return section && section.label === "Distra" && Array.isArray(section.settings); })[0];
-        if (!home || sections.some(function (section) { return section && Array.isArray(section.settings) && section.settings.indexOf(PIN) !== -1; })) return false;
-        var holder = metro.findByProps("SETTING_RENDERER_CONFIG"), rows = holder && holder.SETTING_RENDERER_CONFIG, root = metro.findByProps("getRootNavigationRef");
-        if (!rows || !rows[PAGE_ROUTE] || !root || typeof root.getRootNavigationRef !== "function") return false;
-        var icon = attempt("Settings icon", function () { return byPath("design/components/Icon/native/redesign/generated/ImageIcon.tsx"); });
-        function title() { return "Community Backgrounds"; }
-        rows[PIN] = {
-            type: "pressable", title: title, useTitle: title, withArrow: true, usePredicate: function () { return pinnedIn !== null; }, IconComponent: icon && icon.ImageIcon || undefined,
-            onPress: function () { attempt("Community Backgrounds", function () { root.getRootNavigationRef().navigate(PAGE_ROUTE, { title: title(), render: BackgroundsPage }); }); }
-        };
-        pinnedIn = rows;
-        home.settings = home.settings.concat(PIN);
-        return true;
-    }
-    function dropPinnedRow() {
-        // An open Settings screen can still hold the key, so the row stays behind, hidden and without a tap.
-        if (pinnedIn && pinnedIn[PIN]) pinnedIn[PIN].onPress = function () { };
-        pinnedIn = null;
-    }
-    function BackgroundsPage() { return h(Settings, { only: "backgrounds" }); }
 
     // ---- The page ----
 
