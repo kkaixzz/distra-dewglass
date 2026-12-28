@@ -10,8 +10,8 @@
     //   3. A short launch screen, through React Native's AppRegistry wrapper.
     //   4. The server dock: your server icons in a glass row above the bar at the bottom.
     //   5. The Settings screen: glass around Discord's own rows, which keep their own taps, titles and order.
-    //   6. Backgrounds: scenes drawn from a small text format, pictures and videos behind the glass. The text only
-    //      describes a picture: it is checked word by word and never run as code.
+    //   6. Backgrounds: scenes and still HTTPS pictures behind the glass. Video, GIF, local-file and
+    //      unverified native media paths are deliberately disabled; background descriptions are never run as code.
     // The server organizer on the settings page is separate. It works on a copy of your server list.
     // The paths and props were read from Discord 354.6 (the version Distra is built for).
     // The network is used for two things only: the list of community backgrounds, when you open that page, and a picture
@@ -3431,9 +3431,7 @@
     // ---- The page ----
 
     var LINKS = {
-        image: { name: "My picture", type: "image", url: "https://example.com/picture.jpg", dim: 0.6 },
-        gif: { name: "My moving picture", type: "gif", url: "https://example.com/picture.gif", dim: 0.6 },
-        video: { name: "My video", type: "video", url: "https://example.com/video.mp4", dim: 0.6 }
+        image: { name: "My picture", type: "image", url: "https://example.com/picture.jpg", dim: 0.6 }
     };
 
     /** A small picture of a background. They are drawn one after the other, so opening the page does not hang. */
@@ -3519,7 +3517,7 @@
                 current ? button("off", "Use the wallpaper of my preset", function () { use(null); }) : null),
             current ? kit.choices("dim", "Dim the background", [[0, "Automatic"], [0.4, "40%"], [0.55, "55%"], [0.7, "70%"], [0.85, "85%"]].map(function (value) {
                 return kit.chip("d" + value[0], value[1], store.dim === value[0], function () { store.dim = value[0]; settingsChanged(); redraw(); });
-            }), kit.hint("dimhint", "Now " + Math.round(dim * 100) + "%. " + (current.type === "scene" ? "It never goes below what text needs to stay readable." : "Dewglass cannot see how bright a picture or video is. Choose more if text is hard to read."))) : null,
+            }), kit.hint("dimhint", "Now " + Math.round(dim * 100) + "%. " + (current.type === "scene" ? "It never goes below what text needs to stay readable." : "Dewglass cannot see how bright a picture is. Choose more if text is hard to read."))) : null,
             kit.group("motion", undefined, [kit.toggle("move", "Moving backgrounds", calm() ? "Reduce Motion is on, so backgrounds stay still" : "Off shows them as a still picture and saves battery", store.moveBackground !== false, function (value) { store.moveBackground = value; settingsChanged(); redraw(); })]),
             h(RN.View, { key: "tabs", style: { flexDirection: "row", flexWrap: "wrap", gap: 8 } }, [["community", "Community"], ["mine", "My backgrounds"], ["create", "Create"]].map(function (item) {
                 return kit.chip(item[0], item[1], tab[0] === item[0], function () { say(""); sure[1](null); tab[1](item[0]); });
@@ -3536,7 +3534,7 @@
                     return tile("c" + i + back.name, back, STARTERS.length + i, true, h(RN.View, { key: "actions", style: { gap: 8 } }, applyButton(back), button("keep", "Save a copy", function () { save(back, undefined, function () { toast("Saved in My backgrounds"); redraw(); }); }, false, "Save a copy of " + back.name)));
                 })) : h(RN.View, { key: "empty", style: { gap: 12 } }, kit.hint("state", list === undefined ? "Loading the list..." : list ? "Nothing here yet. Make one under Create and share it from My backgrounds." : "The list could not be loaded. Everything above works without it."),
                     list === null ? button("again", "Try again", load) : null),
-                kit.hint("rules", "Each background is looked at before it gets on this list. The list comes from GitHub, and pictures and videos from the site named on them. Those sites can see your internet address, like any website. Nothing goes to Discord."));
+                kit.hint("rules", "Each background is checked before it gets on this list. The list comes from GitHub, and still pictures from the site named on them. Those sites can see your internet address, like any website. Nothing goes to Discord."));
         }
         if (tab[0] === "mine") {
             body.push(mine.length ? grid("mine", mine.map(function (entry, i) {
@@ -3553,7 +3551,7 @@
                         redraw();
                     }, false, (sure[0] === entry.id ? "Tap again to delete " : "Delete ") + back.name)));
             })) : kit.hint("nomine", "Nothing here yet. Open Create to make one, or save a copy from the community."),
-                kit.hint("sharing", "Share copies the code and opens GitHub, where you send it yourself with your own GitHub account. Everyone can see what you send there. Pictures and videos from your phone stay on your phone and cannot be shared. Put them on a website and use a link for that."));
+                kit.hint("sharing", "Share copies the code and opens GitHub, where you send it yourself with your own GitHub account. Everyone can see what you send there. Use still HTTPS picture links; local files and videos are not supported in this build."));
         }
         if (tab[0] === "create") {
             body.push(kit.group("code", "Create a background", [
@@ -3915,7 +3913,7 @@
     var PAGE_ICONS = {
         enabled: "MagicWandIcon", settings: "SettingsIcon", info: "CopyIcon", copy: "CopyIcon", dock: "ServerIcon", organize: "FolderIcon", colors: "PaintPaletteIcon", wallpaper: "ImageIcon",
         lists: "ListBulletsIcon", tabBar: "HomeIcon", chatInput: "KeyboardIcon", headers: "WindowTopIcon", cards: "AppsIcon", sheets: "ScreenIcon", buttons: "StarIcon", profile: "UserIcon",
-        backgrounds: "ImageIcon", photo: "ImageIcon", film: "ScreenIcon", scene: "PaintPaletteIcon", image: "ImageIcon", gif: "StarIcon", video: "ScreenIcon", move: "MagicWandIcon",
+        backgrounds: "ImageIcon", scene: "PaintPaletteIcon", image: "ImageIcon", move: "MagicWandIcon",
         messages: "ChatIcon", blur: "EyeIcon", launch: "MobilePhoneIcon", reload: "RefreshIcon", reset: "RetryIcon"
     };
     var pageIcons = {};
