@@ -122,12 +122,7 @@
         inputBox: "design/components/Input/native/InputFieldContainer.native.tsx",
         rowArrow: "design/components/TableRow/native/TableRowArrow.native.tsx",
         rowDivider: "design/components/TableRow/native/TableRowDivider.native.tsx",
-        fastImage: "components_native/common/FastImage.tsx",
-        video: "components_native/common/Video.tsx",
-        imagePicker: "modules/image/native/ImagePicker.tsx",
-        fileModule: "../discord_common/js/packages/rtn-codegen/js/NativeFileModule.tsx",
-        fileTools: "utils/FileManagerUtils.native.tsx",
-     };
+      };
 
     var running = false;
     var look = null;
@@ -2618,7 +2613,8 @@
     var RAW = "https://raw.githubusercontent.com/kkaixzz/distra-dewglass/";
     /** The branch the community list is read from: the first one that has it. */
     var COMMUNITY = [RAW + "main/community/backgrounds.json", RAW + "dewglass-2.0/community/backgrounds.json"];
-    var TYPES = { scene: "Scene", image: "Picture", gif: "Moving picture", video: "Video" };
+    // Only React Native core Image and the existing scene renderer are used until 354.0 native support is verified.
+    var TYPES = { scene: "Scene", image: "Picture" };
     /** Smallest, largest and normal value of every number a layer can have. */
     var NUMBERS = { opacity: [0, 1, 1], amount: [0, 1, 0.5], speed: [0, 3, 1], size: [0.05, 0.6, 0.2], x: [0, 1, 0.5], y: [0, 1, 0.2], height: [0.05, 0.6, 0.3], seed: [0, 9999, 1] };
     /** kind -> [the settings it knows, normal color, moves, other normal values, how much of the color shows below text]. */
@@ -2778,31 +2774,28 @@
         return result;
     }
 
-    /** A picture or video link. No addresses inside a home network, no user names in it, nothing of Discord. */
+    /** A still image link. No video, animated image or unverified native media component is used. */
     function checkLink(url, type) {
         var parts = typeof url === "string" && url.length <= 600 && /^https:\/\/((?:[a-z0-9-]+\.)+[a-z]{2,})(\/[^\s"'<>\\]*)?$/i.exec(url);
         if (!parts) throw new Error("\"url\" has to be a full link that starts with https://");
         if (/(^|\.)(discord\.com|discord\.gg|discordapp\.com|discordapp\.net|local|internal|localhost)$/i.test(parts[1])) throw new Error("Links from Discord stop working after a while and are not used here. Put the file on another site.");
         var ending = (/\.([a-z0-9]{2,5})$/i.exec(url.split(/[?#]/)[0]) || [])[1];
         ending = ending ? ending.toLowerCase() : "";
-        var film = /^(mp4|m4v|mov)$/.test(ending);
-        if (type === "video" && !film) throw new Error("A video link has to end in .mp4, .m4v or .mov");
-        if (type !== "video" && (film || /^(webm|mkv|avi|svg|html?|js)$/.test(ending))) throw new Error("This link is not a picture. For a video use \"type\": \"video\".");
-        if (type === "gif" && !/^(gif|webp)$/.test(ending)) throw new Error("A moving picture link has to end in .gif or .webp");
+        if (/^(mp4|m4v|mov|webm|mkv|avi|gif|webp|svg|html?|js)$/.test(ending)) throw new Error("Only still pictures are supported in this build.");
         return url;
     }
     function hostOf(url) { return String(url).split("/")[2] || ""; }
 
     function moves(back) {
-        return back.type === "gif" || back.type === "video" || back.type === "scene" && back.layers.some(function (item) { return LAYERS[item.kind][2] && item.speed > 0; });
+        return back.type === "scene" && back.layers.some(function (item) { return LAYERS[item.kind][2] && item.speed > 0; });
     }
-    function kindText(back) { return (moves(back) ? "Animated" : "Still") + (back.type === "video" ? " video" : back.type === "scene" ? "" : " picture"); }
+    function kindText(back) { return (moves(back) ? "Animated" : "Still") + (back.type === "scene" ? "" : " picture"); }
 
     /**
      * Makes a clean background of `raw`, or throws an Error that says what to change. Only known words get through, so
-     * nothing else can end up in Discord's components. `file` is the one saved file this background may keep.
+     * nothing else can end up in Discord's components. Only scenes and still HTTPS image links are supported here.
      */
-    function cleanBackground(raw, file) {
+    function cleanBackground(raw) {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A background has to be written between { and }.");
         function only(object, names, where) {
             Object.keys(object).forEach(function (name) {
@@ -2837,13 +2830,12 @@
             return value;
         }
         var type = raw.type === undefined ? "scene" : raw.type;
-        if (typeof type !== "string" || !Object.prototype.hasOwnProperty.call(TYPES, type)) throw new Error("\"type\" has to be scene, image, gif or video.");
-        only(raw, type === "scene" ? ["name", "author", "type", "colors", "glow", "layers", "dim"] : ["name", "author", "type", "url", "dim"].concat(file ? ["file"] : []), "in this type");
+        if (typeof type !== "string" || !Object.prototype.hasOwnProperty.call(TYPES, type)) throw new Error("\"type\" has to be scene or image.");
+        only(raw, type === "scene" ? ["name", "author", "type", "colors", "glow", "layers", "dim"] : ["name", "author", "type", "url", "dim"], "in this type");
         var back = { name: words("name", 40, true), author: words("author", 32), type: type };
         if (raw.dim !== undefined) back.dim = number(raw, "dim", [0, 0.95, 0]);
         if (type !== "scene") {
-            if (file && raw.file === file) back.file = file;
-            else back.url = checkLink(raw.url, type);
+            back.url = checkLink(raw.url, type);
             return back;
         }
         back.colors = list("colors", 5).map(function (value) { return color(value, "\"colors\""); });
@@ -3297,8 +3289,7 @@
         var focused = askHook(navigationParts().focus) !== false;
         var size = props.box || screenSize(), small = !!props.box && size.width < 260;
         // A second film or GIF next to the one in the chat would cost battery, so other places show it still or not at all.
-        var film = back.type === "gif" || back.type === "video", here = place === "chat" || place === "preview";
-        var playing = moves(back) && focused && !props.still && (!film || here) && motionOn();
+        var playing = moves(back) && focused && !props.still && motionOn();
         var failed = !!backFailed[backKey(back)], used = [];
         var layers = back.type === "scene" ? back.layers.map(function (item, i) { return drawLayer(item, i, size, small, function (name, seconds) {
             var clock = clockFor(JSON.stringify(item) + name, seconds);
@@ -3325,18 +3316,8 @@
     }
 
     function drawMedia(back, playing, here, style) {
-        var uri = back.file ? fileUri(back.file) : back.url;
         function broken() { backFails(back, "could not be loaded. Is the link still right, and are you online?"); }
-        if (back.type === "video") {
-            var found = here && byPath(FILES.video), Film = found && found.VideoComponent;
-            if (here && !Film) throw new Error("this Discord version has no video part Dewglass knows");
-            return here ? h(Film, { key: "video", source: { uri: uri }, style: style, resizeMode: "cover", muted: true, paused: !playing, disableFocus: true, mixWithOthers: "mix", preventsDisplaySleepDuringVideoPlayback: false, onError: broken }) : null;
-        }
-        var fast = attempt("Picture part", function () { return byPath(FILES.fastImage); }), Fast = fast && fast.default;
-        if (Fast) return h(Fast, { key: "picture", source: { uri: uri }, style: style, resizeMode: "cover", fadeDuration: 0, accessible: false, enableAnimation: back.type === "gif", paused: !playing, onError: broken });
-        // Without Discord's own part a GIF could not be held still, so it is not shown at all.
-        if (back.type === "gif") throw new Error("this Discord version cannot hold a moving picture still");
-        return h(Native().Image, { key: "picture", source: { uri: uri }, style: style, resizeMode: "cover", fadeDuration: 0, accessible: false, onError: broken });
+        return h(Native().Image, { key: "picture", source: { uri: back.url }, style: style, resizeMode: "cover", fadeDuration: 0, accessible: false, onError: broken });
     }
 
     function drawLayer(item, i, size, small, clock) {
@@ -3376,56 +3357,6 @@
         return still(key, landPicture(item, wide), { left: 0, bottom: 0, width: "100%", height: item.height * H, opacity: item.opacity });
     }
 
-    // ---- Your own files ----
-
-    function pickerParts() {
-        var picker = attempt("Photo picker", function () { return byPath(FILES.imagePicker); }), copier = attempt("File copy", function () { return metro.findByProps("keepLocalCopy", "pick"); });
-        picker = picker && picker.default;
-        return picker && typeof picker.launchImageLibraryAsync === "function" && copier && typeof copier.keepLocalCopy === "function" ? { open: picker, copy: copier } : null;
-    }
-    /**
-     * Opens the photo picker of iOS and keeps a copy of what was picked in the app's own folder. The original stays where
-     * it is and nothing is uploaded. `done` gets a background, or null and a reason (empty when the person cancelled).
-     */
-    function pickMedia(film, done) {
-        var parts = pickerParts(), ended = false;
-        function end(back, why) { if (!ended) { ended = true; done(back, why || ""); } }
-        if (!parts) return end(null, "This Discord version has no photo picker Dewglass knows. Use a link instead.");
-        try {
-            Promise.resolve(parts.open.launchImageLibraryAsync({ mediaType: film ? "video" : "photo", selectionLimit: 1 })).then(function (result) {
-                var asset = result && !result.didCancel && result.assets && result.assets[0];
-                if (result && result.errorCode) throw new Error(String(result.errorCode));
-                if (!asset || !asset.uri) return end(null);
-                if (asset.fileSize > (film ? 80 : 30) * 1048576) return end(null, "This file is too large. " + (film ? "80" : "30") + " MB is the most, or Discord gets slow.");
-                var name = String(asset.fileName || asset.uri.split("/").pop() || "background").replace(/[^\w.-]+/g, "_").slice(-60);
-                var moving = /gif|webp/i.test(String(asset.type || "")) || /\.(gif|webp)$/i.test(name);
-                return Promise.resolve(parts.copy.keepLocalCopy({ files: [{ uri: asset.uri, fileName: name }], destination: "documentDirectory" })).then(function (copies) {
-                    var copy = copies && copies[0];
-                    if (!copy || copy.status !== "success" || !copy.localUri) throw new Error("the copy was not saved");
-                    // iOS moves the app's folder with updates, so only the part after Documents is remembered.
-                    var file = String(copy.localUri), cut = file.indexOf("/Documents/");
-                    if (cut !== -1) file = file.slice(cut + 11);
-                    end({ name: film ? "My video" : "My picture", author: "", type: film ? "video" : moving ? "gif" : "image", file: file });
-                });
-            }).then(undefined, function (error) {
-                note("Photo picker", error);
-                end(null, "This file could not be used. Try another one.");
-            });
-        } catch (e) {
-            note("Photo picker", e);
-            end(null, "The photo picker could not open.");
-        }
-    }
-    /** Deletes a saved copy when no background uses it any more. */
-    function forgetFile(file) {
-        var used = store.myBackgrounds.some(function (entry) { return entry.back.file === file; }) || store.background && store.background.file === file;
-        if (!file || used || /^file:/.test(file) || file.indexOf("..") !== -1) return;
-        attempt("Delete file", function () {
-            var gone = byPath(FILES.fileTools).removeFile("documents", decodeURIComponent(file));
-            if (gone && gone.then) gone.then(undefined, function () { });
-        });
-    }
-
     // ---- Your list ----
 
     function useBackground(back) {
@@ -3436,7 +3367,7 @@
     }
     function myBackgrounds() {
         return store.myBackgrounds.map(function (entry) {
-            try { return { id: String(entry.id), back: cleanBackground(copyOf(entry.back), entry.back.file) }; } catch (e) { return null; }
+            try { return { id: String(entry.id), back: cleanBackground(copyOf(entry.back)) }; } catch (e) { return null; }
         }).filter(Boolean);
     }
     function sameBack(a, b) { return !!a && !!b && JSON.stringify(a) === JSON.stringify(b); }
@@ -3451,13 +3382,13 @@
             list[at] = { id: id, back: copyOf(back) };
         }
         store.myBackgrounds = list;
-        if (before && sameBack(chosenBackground(), cleanBackground(before, before.file))) useBackground(back);
+        if (before && sameBack(chosenBackground(), cleanBackground(before))) useBackground(back);
         return id;
     }
     function dropBackground(id) {
         var gone = store.myBackgrounds.filter(function (entry) { return entry.id === id; })[0];
         store.myBackgrounds = store.myBackgrounds.filter(function (entry) { return entry.id !== id; });
-        if (gone) forgetFile(gone.back.file);
+        // Local-file cleanup is intentionally absent in this build.
     }
 
     // ---- The community list ----
@@ -3574,15 +3505,7 @@
                 then(keepBackground(back, id));
             } catch (e) { say(describe(e)); }
         }
-        function pick(film) {
-            say(film ? "Choose a video..." : "Choose a picture...");
-            pickMedia(film, function (back, why) {
-                if (!open.current) { if (back) attempt("My background", function () { keepBackground(back); }); return; }
-                say(why);
-                if (back) save(back, undefined, function () { tab[1]("mine"); use(back); });
-            });
-        }
-        function edit(back, id) { say(""); editing[1]({ text: codeOf(back), id: id, file: back.file }); }
+        function edit(back, id) { say(""); editing[1]({ text: codeOf(back), id: id }); }
 
         if (editing[0]) {
             return h(Editor, { key: "editor", kit: kit, button: button, start: editing[0], onClose: function (saved) { editing[1](null); if (saved) tab[1]("mine"); redraw(); } });
@@ -3628,7 +3551,7 @@
                 return tile(entry.id, back, i, false, h(RN.View, { key: "actions", style: { gap: 8 } }, applyButton(back),
                     button("edit", "Edit", function () { edit(back, entry.id); }, false, "Edit " + back.name),
                     button("copy", "Duplicate", function () { save(Object.assign({}, back, { name: back.name.slice(0, 35) + " copy" }), undefined, redraw); }, false, "Duplicate " + back.name),
-                    back.file ? null : button("share", "Share", function () { shareBackground(back); }, false, "Share " + back.name),
+                    button("share", "Share", function () { shareBackground(back); }, false, "Share " + back.name),
                     button("delete", sure[0] === entry.id ? "Tap again to delete" : "Delete", function () {
                         if (sure[0] !== entry.id) return sure[1](entry.id);
                         if (isOn(back)) use(null);
@@ -3640,17 +3563,10 @@
                 kit.hint("sharing", "Share copies the code and opens GitHub, where you send it yourself with your own GitHub account. Everyone can see what you send there. Pictures and videos from your phone stay on your phone and cannot be shared. Put them on a website and use a link for that."));
         }
         if (tab[0] === "create") {
-            var picks = !!pickerParts();
-            body.push(kit.group("files", "From your phone", picks ? [
-                kit.row("photo", "Choose a picture", "Also a GIF. A copy stays on your phone, nothing is uploaded.", function () { pick(false); }, true),
-                kit.row("film", "Choose a video", "Plays without sound, over and over, in chats only. Lists and Settings show your preset.", function () { pick(true); }, true)
-            ] : [kit.row("nopicker", "Not available", "This Discord version has no photo picker Dewglass knows. Links work.")]),
-                kit.group("code", "With code", [
-                    kit.row("scene", "Start with a scene", "Colors, lights and layers like rain and fog", function () { edit(Object.assign({ author: "" }, copyOf(STARTERS[0]), { name: "My rain" })); }, true),
-                    kit.row("image", "Picture from a link", undefined, function () { edit(LINKS.image); }, true),
-                    kit.row("gif", "Moving picture from a link", "GIF or WebP", function () { edit(LINKS.gif); }, true),
-                    kit.row("video", "Video from a link", "MP4, M4V or MOV", function () { edit(LINKS.video); }, true)
-                ]),
+            body.push(kit.group("code", "Create a background", [
+                kit.row("scene", "Start with a scene", "Colors, lights and layers like rain and fog", function () { edit(Object.assign({ author: "" }, copyOf(STARTERS[0]), { name: "My rain" })); }, true),
+                kit.row("image", "Still picture from a link", "HTTPS links to still images only. GIFs, videos and local files are disabled until native support is verified.", function () { edit(LINKS.image); }, true)
+            ]),
                 kit.choices("copy", "Or change a finished one", STARTERS.map(function (raw) { return kit.chip(raw.name, raw.name, false, function () { edit(Object.assign({ author: "" }, copyOf(raw), { name: "My " + raw.name })); }); })),
                 button("help", help[0] ? "Hide the guide" : "How the code works", function () { help[1](!help[0]); }), help[0] ? h(Guide, { key: "guide", kit: kit }) : null);
         }
@@ -3661,7 +3577,7 @@
         ["The parts", "\"name\" and \"colors\" are needed, the rest is optional. \"colors\" has 1 to 5 colors from the top of the screen to the bottom. \"dim\" from 0 to 0.95 is how much of the background is covered so text stays readable."],
         ["\"glow\"", "Up to 4 soft lights. \"x\" and \"y\" go from 0 (left, top) to 1 (right, bottom), \"size\" from 0.05 to 1, \"strength\" from 0 to 1, and each has a \"color\"."],
         ["\"layers\"", "Up to " + MAX_LAYERS + ", from back to front, at most " + MAX_MOVING + " of them moving. Every layer has a \"kind\" and can have a \"color\" and an \"opacity\"."],
-        ["Links", "\"type\" is image, gif or video and \"url\" is a link that starts with https://. Discord's own links stop working after a while and are refused."],
+        ["Links", "\"type\" can be image. Use a still image link that starts with https://. GIFs, videos and local files are disabled until native support is verified."],
         ["Only pictures, no programs", "This is text that describes a picture. It is never run as code, so a background from someone else cannot read or change anything in Discord."]
     ];
     function Guide(props) {
