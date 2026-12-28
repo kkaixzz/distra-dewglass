@@ -4138,7 +4138,7 @@
                     h(RN.Text, { key: "name", style: { color: view.text, fontSize: 16, fontWeight: "600" } }, preset().title),
                     h(RN.Text, { key: "glass", style: { color: view.accentText, fontSize: 14, fontWeight: "500" } }, "Glass " + store.strength + "%"))),
             group("backgrounds", "Background", [
-                row("backgrounds", "Community Backgrounds: " + (backgroundsEnabled() ? "On" : "Off"), "Tap to " + (backgroundsEnabled() ? "turn off" : "turn on") + " optional community scenes. Off keeps the feature inactive.", function () {
+                row("backgrounds", "Community Backgrounds", "Currently " + (backgroundsEnabled() ? "On" : "Off") + ". Tap to " + (backgroundsEnabled() ? "turn off" : "turn on") + " optional community scenes. Off keeps the feature inactive.", function () {
                     store.communityBackgrounds = !backgroundsEnabled();
                     if (!store.communityBackgrounds) stopClocks();
                     settingsChanged();
