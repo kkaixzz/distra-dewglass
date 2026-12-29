@@ -14,16 +14,18 @@ Make it in Dewglass, then tap **Share** under **My backgrounds**. GitHub opens w
 
 A background is plain JSON. It is only read, never run. Words that are not listed here are refused, and 8000 characters is the most.
 
+**In 2.6.1 everything stands still.** Moving layers, GIFs, WebP pictures and videos of 2.6.0 are left out until they are known to work on a real iPhone.
+
 | Word | Meaning |
 | --- | --- |
 | `name` | Needed. 40 characters at most |
 | `author` | Who made it. 32 characters at most |
-| `type` | `scene` (normal), `image`, `gif` or `video` |
+| `type` | `scene` (normal) or `image` |
 | `dim` | How much it is darkened or lightened for text, 0 to 0.95. Scenes never go below what text needs |
 | `colors` | Scenes: 1 to 5 colors from top to bottom, like `#1b2a3c` |
 | `glow` | Scenes: up to 4 soft lights with `x`, `y`, `size`, `color` and `strength` |
-| `layers` | Scenes: up to 8 layers, drawn from back to front. At most 4 of them can move |
-| `url` | Pictures, GIFs and videos: a full `https://` link |
+| `layers` | Scenes: up to 8 layers, drawn from back to front. At most 4 of them can be stars, rain, snow, embers or fog with a `speed` above 0 |
+| `url` | Pictures: a full `https://` link |
 
 Places go from 0 to 1: `x` from left to right, `y` from top to bottom.
 
@@ -31,18 +33,18 @@ Places go from 0 to 1: `x` from left to right, `y` from top to bottom.
 
 Every layer has a `kind`, and can have a `color` and an `opacity` from 0 to 1.
 
-| `kind` | Moves | Also knows |
-| --- | --- | --- |
-| `stars` | yes | `amount`, `speed`, `height`, `seed` |
-| `rain`, `snow`, `embers` | yes | `amount`, `speed`, `seed` |
-| `fog` | yes | `y`, `height`, `speed`, `seed` |
-| `moon` | no | `x`, `y`, `size` |
-| `bats` | no | `amount`, `x`, `y`, `size`, `seed` |
-| `hills`, `fence` | no | `height`, `seed` |
-| `trees`, `graves` | no | `height`, `amount`, `seed` |
-| `deadtree` | no | `height`, `x`, `seed` |
+| `kind` | Also knows |
+| --- | --- |
+| `stars` | `amount`, `speed`, `height`, `seed` |
+| `rain`, `snow`, `embers` | `amount`, `speed`, `seed` |
+| `fog` | `y`, `height`, `speed`, `seed` |
+| `moon` | `x`, `y`, `size` |
+| `bats` | `amount`, `x`, `y`, `size`, `seed` |
+| `hills`, `fence` | `height`, `seed` |
+| `trees`, `graves` | `height`, `amount`, `seed` |
+| `deadtree` | `height`, `x`, `seed` |
 
-`amount` goes from 0 to 1, `speed` from 0 (still) to 3, `size` and `height` from 0.05 to 0.6. `seed` is a number from 0 to 9999: another number gives another shape.
+`amount` goes from 0 to 1, `speed` from 0 to 3 (kept for later, it does nothing in 2.6.1), `size` and `height` from 0.05 to 0.6. `seed` is a number from 0 to 9999: another number gives another shape.
 
 ### Example
 
@@ -63,6 +65,6 @@ Every layer has a `kind`, and can have a `color` and an `opacity` from 0 to 1.
 
 ### Links
 
-- Pictures: any picture link. `gif`: ends in `.gif` or `.webp`. `video`: ends in `.mp4`, `.m4v` or `.mov`
+- Still pictures only. Links that end in `.gif`, `.webp`, `.svg` or a video ending are refused
 - Links from Discord are refused, because they stop working after a while
 - The site of the link can see the internet address of everyone who loads it, so people have to tap before anything loads

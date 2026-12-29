@@ -10,12 +10,12 @@
     //   3. A short launch screen, through React Native's AppRegistry wrapper.
     //   4. The server dock: your server icons in a glass row above the bar at the bottom.
     //   5. The Settings screen: glass around Discord's own rows, which keep their own taps, titles and order.
-    //   6. Backgrounds: scenes and still HTTPS pictures behind the glass. Video, GIF, local-file and
-    //      unverified native media paths are deliberately disabled; background descriptions are never run as code.
+    //   6. Backgrounds, off until you switch them on: still scenes drawn from a small text format, and pictures from links.
+    //      The text only describes a picture: it is checked word by word and never run as code.
     // The server organizer on the settings page is separate. It works on a copy of your server list.
     // The paths and props were read from Discord 354.6 (the version Distra is built for).
     // The network is used for two things only: the list of community backgrounds, when you open that page, and a picture
-    // or video from a link you chose. Neither goes to Discord. One thing reaches your Discord account, and only after you tap Apply:
+    // from a link you chose. Neither goes to Discord. One thing reaches your Discord account, and only after you tap Apply:
     // the organizer hands the new folders to the function Discord itself calls after you drag a server.
     //
     // Design rules, so every part looks like the same material:
@@ -25,15 +25,14 @@
     //   - Corners come from RADIUS and nowhere else.
 
     var VERSION = "2.6.1";
-    /** Community backgrounds stay completely dormant until explicitly enabled. */
-    function backgroundsEnabled() { return store.communityBackgrounds === true; }
     var THEME_ID = "dewglass";
     /** The id Distra gives a theme that a plugin applies. */
     var OUR_THEME = "plugin:" + THEME_ID;
     /** A start counts as good after this long. */
     var STABLE_MS = 8000;
     var LAUNCH_ENTER_MS = 320;
-    var LAUNCH_SHOW_MS = 750;
+    /** With the fade and a last moment of 30 ms the launch screen is gone exactly 5 seconds after it is first drawn. */
+    var LAUNCH_SHOW_MS = 4720;
     var LAUNCH_FADE_MS = 250;
     /** The launch screen is only used for the first screen Discord opens within this time. */
     var LAUNCH_WINDOW_MS = 15000;
@@ -121,8 +120,8 @@
         searchBar: "design/components/Search/native/SearchBar.native.tsx",
         inputBox: "design/components/Input/native/InputFieldContainer.native.tsx",
         rowArrow: "design/components/TableRow/native/TableRowArrow.native.tsx",
-        rowDivider: "design/components/TableRow/native/TableRowDivider.native.tsx",
-      };
+        rowDivider: "design/components/TableRow/native/TableRowDivider.native.tsx"
+    };
 
     var running = false;
     var look = null;
@@ -328,7 +327,7 @@
             mine: alpha(wash, light ? 0.08 : 0.13),
             wall: [ground, neutral(p, light ? 6 : 94)].concat(p.wall),
             /** The background someone chose instead of the wallpaper of the preset, or null. */
-            back: backgroundsEnabled() ? chosenBackground() : null
+            back: chosenBackground()
         };
     }
 
@@ -1767,11 +1766,7 @@
     /** Only called while a component is drawn. */
     function inGlass() { return !!GlassScope && ReactLib().useContext(GlassScope) === true && settingsGlass(); }
 
-    function glassFill() {
-        // On a picture the cards need more body of their own, like dark panels floating over it.
-        if (shown().back) return shown().light ? alpha("#ffffff", 0.72) : alpha(shown().body, 0.56);
-        return plainFill();
-    }
+    function glassFill() { return plainFill(); }
     function plainFill() { return shown().light ? alpha("#ffffff", 0.55) : alpha(shown().line, 0.05); }
     function glassEdge() { return shown().light ? alpha("#ffffff", 0.9) : shown().edge; }
     function groupStyle() {
@@ -1799,10 +1794,6 @@
     function settingsPicture(below) {
         var size = screenSize();
         return perShown(["settingsPicture", below, size.height].join(), function () {
-            if (shown().back) {
-                return h(Native().View, { key: "dewglass-glow", pointerEvents: "none", style: fillStyle({ overflow: "hidden" }) },
-                    backdrop("settings", { top: below }), below ? null : h(Native().Image, { key: "top", source: { uri: fadeStrip(shown().light ? shown().ground : shown().body, 1, 1) }, resizeMode: "stretch", fadeDuration: 0, accessible: false, style: { position: "absolute", top: 0, left: 0, right: 0, width: "100%", height: 96, transform: [{ scaleY: -1 }] } }));
-            }
             var RN = Native(), source = below ? wallpaper(shown().wall) : wallStrip(shown().wall, 0, 1, 0.12, 120);
             var place = below ? { position: "absolute", top: -below, left: 0, right: 0, width: "100%", height: size.height } : fillStyle({ width: "100%", height: "100%" });
             return h(RN.View, { key: "dewglass-glow", pointerEvents: "none", style: fillStyle({ overflow: "hidden" }) },
@@ -2004,8 +1995,7 @@
         return (navigation = {
             route: core && typeof core.useRoute === "function" ? core.useRoute : null,
             actions: core && typeof core.useNavigation === "function" ? core.useNavigation : null,
-            heights: bars && bars.HeaderHeightContext || null,
-            focus: core && typeof core.useIsFocused === "function" ? core.useIsFocused : null
+            heights: bars && bars.HeaderHeightContext || null
         });
     }
     /** Discord's hooks throw outside of a page. */
@@ -2049,7 +2039,6 @@
         (React.useLayoutEffect || React.useEffect)(function () { dockChanged(); }, []);
         var height = barHeightHere(), size = screenSize();
         if (!height || !settingsGlass()) return null;
-        if (shown().back) return h(Native().View, { key: "dewglass-bar", pointerEvents: "none", style: { flex: 1, overflow: "hidden" } }, backdrop("settings"));
         return h(Native().View, { key: "dewglass-bar", pointerEvents: "none", style: { flex: 1, overflow: "hidden" } },
             h(Native().Image, { source: { uri: wallpaper(shown().wall) }, resizeMode: "stretch", fadeDuration: 0, accessible: false, style: { position: "absolute", top: 0, left: 0, right: 0, width: "100%", height: size.height } }));
     }
@@ -2604,16 +2593,15 @@
     // Layer 6: backgrounds
     //
     // A background is a small piece of JSON: colors, soft lights and up to 8 layers (rain, fog, trees, ...), or a link to
-    // a picture, GIF or video. It is read by the reader below, never by eval or Function, and every word and number is
-    // checked. All art is drawn here into small pictures. Things that move are whole pictures sliding by, moved by iOS
-    // itself (the native driver), so nothing runs in JavaScript while you scroll.
+    // a picture. It is read by the reader below, never by eval or Function, and every word and number is
+    // checked. All art is drawn here into small pictures, and everything stands still: the moving layers of 2.6.0, its
+    // videos, GIFs, photo picker and its row in Discord's Settings are left out until they are known to work on a phone.
 
     var MAX_CODE = 8000, MAX_LAYERS = 8, MAX_MOVING = 4, MAX_MINE = 50, SCREEN_SHAPE = 2.16;
     var REPO = "https://github.com/kkaixzz/distra-dewglass";
     var RAW = "https://raw.githubusercontent.com/kkaixzz/distra-dewglass/";
     /** The branch the community list is read from: the first one that has it. */
     var COMMUNITY = [RAW + "main/community/backgrounds.json", RAW + "dewglass-2.0/community/backgrounds.json"];
-    // Only React Native core Image and the existing scene renderer are used until 354.0 native support is verified.
     var TYPES = { scene: "Scene", image: "Picture" };
     /** Smallest, largest and normal value of every number a layer can have. */
     var NUMBERS = { opacity: [0, 1, 1], amount: [0, 1, 0.5], speed: [0, 3, 1], size: [0.05, 0.6, 0.2], x: [0, 1, 0.5], y: [0, 1, 0.2], height: [0.05, 0.6, 0.3], seed: [0, 9999, 1] };
@@ -2632,8 +2620,6 @@
         embers: [["amount", "speed", "seed"], "#ff9a4d", true, { opacity: 0.8 }, 0.4],
         fog: [["y", "height", "speed", "seed"], "#b9c6cf", true, { y: 0.7, height: 0.45, opacity: 0.4 }, 0.8]
     };
-    /** Seconds for one round of the near and the far copy at normal speed. */
-    var ROUND = { rain: [1.2, 1.85], snow: [22, 35], embers: [19, 30], fog: [70, 110], stars: [5, 8] };
 
     function rule(x, y, color, size, strength) { return { x: x, y: y, color: color, size: size, strength: strength }; }
     function layer(kind, more) { return Object.assign({ kind: kind }, more); }
@@ -2774,26 +2760,24 @@
         return result;
     }
 
-    /** A still image link. No video, animated image or unverified native media component is used. */
-    function checkLink(url, type) {
+    /** A picture link. No addresses inside a home network, no user names in it, nothing of Discord. */
+    function checkLink(url) {
         var parts = typeof url === "string" && url.length <= 600 && /^https:\/\/((?:[a-z0-9-]+\.)+[a-z]{2,})(\/[^\s"'<>\\]*)?$/i.exec(url);
         if (!parts) throw new Error("\"url\" has to be a full link that starts with https://");
         if (/(^|\.)(discord\.com|discord\.gg|discordapp\.com|discordapp\.net|local|internal|localhost)$/i.test(parts[1])) throw new Error("Links from Discord stop working after a while and are not used here. Put the file on another site.");
         var ending = (/\.([a-z0-9]{2,5})$/i.exec(url.split(/[?#]/)[0]) || [])[1];
         ending = ending ? ending.toLowerCase() : "";
-        if (/^(mp4|m4v|mov|webm|mkv|avi|gif|webp|svg|html?|js)$/.test(ending)) throw new Error("Only still pictures are supported in this build.");
+        var film = /^(mp4|m4v|mov)$/.test(ending);
+        if (film || /^(webm|mkv|avi|svg|html?|js|gif|webp)$/.test(ending)) throw new Error("This link is not a still picture. Videos, GIF and WebP are left out for now.");
         return url;
     }
     function hostOf(url) { return String(url).split("/")[2] || ""; }
 
-    function moves(back) {
-        return back.type === "scene" && back.layers.some(function (item) { return LAYERS[item.kind][2] && item.speed > 0; });
-    }
-    function kindText(back) { return (moves(back) ? "Animated" : "Still") + (back.type === "scene" ? "" : " picture"); }
+    function kindText(back) { return back.type === "scene" ? "Still" : "Still picture"; }
 
     /**
      * Makes a clean background of `raw`, or throws an Error that says what to change. Only known words get through, so
-     * nothing else can end up in Discord's components. Only scenes and still HTTPS image links are supported here.
+     * nothing else can end up in Discord's components.
      */
     function cleanBackground(raw) {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A background has to be written between { and }.");
@@ -2830,12 +2814,12 @@
             return value;
         }
         var type = raw.type === undefined ? "scene" : raw.type;
-        if (typeof type !== "string" || !Object.prototype.hasOwnProperty.call(TYPES, type)) throw new Error("\"type\" has to be scene or image.");
+        if (typeof type !== "string" || !Object.prototype.hasOwnProperty.call(TYPES, type)) throw new Error("\"type\" has to be scene or image. Videos and moving pictures are left out for now.");
         only(raw, type === "scene" ? ["name", "author", "type", "colors", "glow", "layers", "dim"] : ["name", "author", "type", "url", "dim"], "in this type");
         var back = { name: words("name", 40, true), author: words("author", 32), type: type };
         if (raw.dim !== undefined) back.dim = number(raw, "dim", [0, 0.95, 0]);
         if (type !== "scene") {
-            back.url = checkLink(raw.url, type);
+            back.url = checkLink(raw.url);
             return back;
         }
         back.colors = list("colors", 5).map(function (value) { return color(value, "\"colors\""); });
@@ -2866,14 +2850,13 @@
     function copyOf(object) { return JSON.parse(JSON.stringify(object)); }
     function codeOf(back) { return JSON.stringify(back, null, 2); }
 
-    /** What is saved can come from an older version or another phone, so it is checked again at every start. */
-    function chosenBackground() {
-        if (!backgroundsEnabled() || !store.background) return null;
-        return attempt("Background", function () {
-            var saved = copyOf(store.background);
-            return cleanBackground(saved);
-        }) || null;
+    /** What the person chose. Checked again every time: it can come from an older version. Nothing while the switch is off. */
+    function pickedBackground() {
+        if (store.backgroundsOn !== true || !store.background) return null;
+        return attempt("Background", function () { return cleanBackground(copyOf(store.background)); }) || null;
     }
+    /** What may be drawn behind Discord now. */
+    function chosenBackground() { return backReady ? pickedBackground() : null; }
 
     // ---- Drawing ----
 
@@ -3188,64 +3171,97 @@
     /** Lists and Settings have small quiet text, so they get more than a chat. */
     function dimIn(place, dim) { return place === "settings" ? 1 - (1 - dim) * 0.62 : place === "list" ? 1 - (1 - dim) * 0.58 : dim; }
 
-    // ---- Movement ----
+    // ---- Trying a background safely ----
+    //
+    // try/catch does not stop a crash in native code. So a note is saved first, and only a moment later something of a
+    // background is drawn. Distra writes settings a quarter of a second after a change, so by then the note should be on the
+    // phone. If Discord dies while the note is there, the next start switches backgrounds off before any of them is read.
 
-    /** One clock per moving thing, shared by every place that shows it: the bar in Settings stays in step with the page. */
-    var clocks = {}, watching = null, watchers = 0, awake = true;
-    function clockFor(key, seconds) {
-        if (!clocks[key]) clocks[key] = { value: new (Native().Animated.Value)(0), ms: Math.round(seconds * 1000), users: 0, run: null };
-        return clocks[key];
+    var NOTE_MS = 1000;
+    var backReady = false, backWait = null, trialTimer = null, trialCalls = [], trialListener = null, trialPages = 0, trialPaused = false;
+    function pauseTrial() {
+        if (trialTimer !== null) clearTimeout(trialTimer);
+        trialTimer = null;
+        if (store.backgroundTrial === true) store.backgroundTrial = false;
     }
-    function canMove() { var motion = Native().Animated; return !!motion && !!motion.Value && !!motion.View && typeof motion.loop === "function"; }
-    function motionOn() { return backgroundsEnabled() && running && awake && store.moveBackground !== false && canMove() && !calm(); }
-    function runClocks() {
-        var go = motionOn(), motion = Native().Animated;
-        Object.keys(clocks).forEach(function (key) {
-            var clock = clocks[key], wanted = go && clock.users > 0;
-            attempt("Background movement", function () {
-                if (wanted && !clock.run) {
-                    clock.value.setValue(0);
-                    var easing = Native().Easing;
-                    // `isInteraction: false`, or Discord would wait for it to end before it does other work.
-                    clock.run = motion.loop(motion.timing(clock.value, { toValue: 1, duration: clock.ms, easing: easing && easing.linear || function (t) { return t; }, useNativeDriver: true, isInteraction: false }));
-                    clock.run.start();
-                } else if (!wanted && clock.run) {
-                    var run = clock.run;
-                    clock.run = null;
-                    run.stop();
+    function endTrial() {
+        pauseTrial();
+        trialCalls = [];
+        trialPaused = false;
+        attempt("App state", function () { if (trialListener) trialListener.remove(); });
+        trialListener = null;
+    }
+    /** What was drawn counts as good after a while. An open page with previews keeps the note. */
+    function watchTrial() {
+        if (trialTimer !== null) clearTimeout(trialTimer);
+        trialTimer = setTimeout(function () {
+            trialTimer = null;
+            if (!trialPages) endTrial();
+        }, STABLE_MS);
+    }
+    function beginTrial() {
+        pauseTrial();
+        trialPaused = false;
+        store.backgroundTrial = true;
+        trialTimer = setTimeout(function () {
+            var calls = trialCalls;
+            trialCalls = [];
+            watchTrial();
+            calls.forEach(function (call) { attempt("Background", call); });
+        }, NOTE_MS);
+    }
+    /** Saves the note, then calls `ready`. */
+    function tryBackgrounds(ready) {
+        var state = attempt("App state", function () { return Native().AppState; });
+        trialCalls.push(ready);
+        if (!trialListener) attempt("App state", function () {
+            if (!state || typeof state.addEventListener !== "function") return;
+            trialListener = state.addEventListener("change", function (next) {
+                // iOS and people end apps in the background all the time. That is not a crash.
+                if (next === "background") {
+                    pauseTrial();
+                    trialPaused = true;
+                } else if (next === "active" && trialPaused) {
+                    if (trialCalls.length || trialPages) beginTrial();
+                    else endTrial();
                 }
             });
         });
+        if (state && state.currentState === "background") trialPaused = true;
+        else beginTrial();
     }
-    function stopClocks() {
-        Object.keys(clocks).forEach(function (key) { clocks[key].users = 0; });
-        if (Object.keys(clocks).length) runClocks();
-        clocks = {};
+    function hideBackground() {
+        if (backWait !== null) clearTimeout(backWait);
+        backWait = null;
+        backReady = false;
+    }
+    /** Back to the wallpaper of the preset at once, then the chosen background after the note is saved. */
+    function showBackground() {
+        hideBackground();
+        settingsChanged();
+        if (!running || !pickedBackground()) return;
+        tryBackgrounds(function () {
+            if (!running) return;
+            backReady = true;
+            settingsChanged();
+        });
+    }
+    /** A saved background waits until the start of Discord counts as good, so it can never be part of a crash at the start. */
+    function waitForBackground() {
+        hideBackground();
+        if (store.backgroundsOn !== true || !store.background) return;
+        backWait = setTimeout(function () { backWait = null; showBackground(); }, STABLE_MS);
+    }
+    function setBackgrounds(value) {
+        store.backgroundsOn = value === true;
+        store.backgroundsStopped = false;
+        endTrial();
+        showBackground();
+    }
+    function forgetPictures() {
         pictures = {};
         pictureCount = 0;
         backFailed = {};
-    }
-    /** Listens for the app going to the background and for Reduce Motion, only while something moves. */
-    function watchMotion() {
-        if (++watchers > 1) return;
-        var state = Native().AppState, setting = calmStore, listener = null;
-        function again() { runClocks(); dockChanged(); }
-        awake = !state || state.currentState !== "background";
-        attempt("App state", function () {
-            if (state && typeof state.addEventListener === "function") listener = state.addEventListener("change", function (next) { awake = next === "active"; again(); });
-        });
-        attempt("Reduce Motion", function () { if (setting && typeof setting.addChangeListener === "function") setting.addChangeListener(again); });
-        watching = function () {
-            awake = true;
-            attempt("App state", function () { if (listener) listener.remove(); });
-            attempt("Reduce Motion", function () { if (setting && typeof setting.removeChangeListener === "function") setting.removeChangeListener(again); });
-        };
-    }
-    function unwatchMotion() {
-        if (--watchers > 0) return;
-        watchers = 0;
-        if (watching) watching();
-        watching = null;
     }
 
     // ---- Showing ----
@@ -3260,7 +3276,7 @@
         dockChanged();
     }
 
-    /** The chosen background for one place: "chat", "list" or "settings". */
+    /** The chosen background for one place: "chat" or "list". Settings keep the glow of the preset, so they always open. */
     function backdrop(place, more) {
         var view = shown();
         return h(Boundary, { key: "dewglass-back", onFail: function (error) { backFails(view.back, describe(error)); }, fallback: presetPicture(view) }, h(Backdrop, Object.assign({ back: view.back, place: place }, more)));
@@ -3272,50 +3288,30 @@
         return h(Native().Image, { key: key, source: { uri: uri }, resizeMode: "stretch", fadeDuration: 0, accessible: false, style: Object.assign({ position: "absolute" }, style) });
     }
 
-    /**
-     * A background with the shade that keeps text readable. `box` is its size when that is not the screen, `top` how far
-     * above its place it starts, `still` holds it.
-     */
+    /** A background with the shade that keeps text readable. `box` is its size when that is not the screen. */
     function Backdrop(props) {
-        var React = ReactLib(), RN = Native(), back = props.back, view = props.view || shown() || buildLook(), place = props.place;
+        var RN = Native(), back = props.back, view = props.view || look || buildLook(), place = props.place;
         useDockUpdates();
-        var focused = askHook(navigationParts().focus) !== false;
         var size = props.box || screenSize(), small = !!props.box && size.width < 260;
-        // A second film or GIF next to the one in the chat would cost battery, so other places show it still or not at all.
-        var playing = moves(back) && focused && !props.still && motionOn();
-        var failed = !!backFailed[backKey(back)], used = [];
-        var layers = back.type === "scene" ? back.layers.map(function (item, i) { return drawLayer(item, i, size, small, function (name, seconds) {
-            var clock = clockFor(JSON.stringify(item) + name, seconds);
-            used.push(clock);
-            return clock.value;
-        }); }) : null;
-        React.useEffect(function () {
-            if (!playing) return undefined;
-            var mine = used;
-            mine.forEach(function (clock) { clock.users++; });
-            watchMotion();
-            runClocks();
-            return function () {
-                mine.forEach(function (clock) { clock.users = Math.max(0, clock.users - 1); });
-                runClocks();
-                unwatchMotion();
-            };
-        }, [playing, backKey(back)]);
-        var whole = fillStyle({ width: "100%", height: "100%" });
-        return h(RN.View, { pointerEvents: "none", accessibilityElementsHidden: true, style: { position: "absolute", top: -(props.top || 0), left: 0, width: "100%", height: size.height, overflow: "hidden", backgroundColor: view.ground } },
+        return h(RN.View, { pointerEvents: "none", accessibilityElementsHidden: true, style: { position: "absolute", top: 0, left: 0, width: "100%", height: size.height, overflow: "hidden", backgroundColor: view.ground } },
             back.type === "scene" ? still("base", sceneBase(back, small), { top: 0, left: 0, width: "100%", height: "100%" }) : presetPicture(view),
-            failed ? null : layers || drawMedia(back, playing, here, whole),
+            backFailed[backKey(back)] ? null : back.type === "scene" ? back.layers.map(function (item, i) { return drawLayer(item, i, size, small); }) : linkPicture(back),
             h(RN.View, { key: "dim", style: fillStyle({ backgroundColor: alpha(view.ground, dimIn(place, dimFor(back, view, props.dim === undefined ? store.dim : props.dim))) }) }));
     }
 
-    function drawMedia(back, playing, here, style) {
-        function broken() { backFails(back, "could not be loaded. Is the link still right, and are you online?"); }
-        return h(Native().Image, { key: "picture", source: { uri: back.url }, style: style, resizeMode: "cover", fadeDuration: 0, accessible: false, onError: broken });
+    function linkPicture(back) {
+        return h(Native().Image, {
+            key: "picture", source: { uri: back.url }, style: fillStyle({ width: "100%", height: "100%" }), resizeMode: "cover", fadeDuration: 0, accessible: false,
+            onError: function () { backFails(back, "could not be loaded. Is the link still right, and are you online?"); }
+        });
     }
 
-    function drawLayer(item, i, size, small, clock) {
-        var RN = Native(), wide = small ? 150 : 360, key = "layer" + i, W = size.width, H = size.height, live = canMove() && item.speed > 0;
-        var Mover = live ? RN.Animated.View : RN.View;
+    /**
+     * One layer, standing still, made of plain views and pictures only. The strength is on each picture and never on a view
+     * around several: iOS would need a second screen-sized picture in memory to fade a group.
+     */
+    function drawLayer(item, i, size, small) {
+        var RN = Native(), wide = small ? 150 : 360, key = "layer" + i, W = size.width, H = size.height;
         if (item.kind === "moon") {
             // The disc is 76 of the 120 points of its picture. The rest is its halo.
             var full = item.size * W * 120 / 76;
@@ -3323,29 +3319,24 @@
         }
         if (item.kind === "bats") return still(key, batPicture(item, wide), { width: item.size * W, height: item.size * W * 0.6, left: (item.x - item.size / 2) * W, top: item.y * H - item.size * W * 0.3, opacity: item.opacity });
         if (item.kind === "fog") {
-            var fog = fogPicture(item);
-            return h(RN.View, { key: key, style: { position: "absolute", left: 0, right: 0, top: (item.y - item.height / 2) * H, height: item.height * H, opacity: item.opacity } }, [0, 1].map(function (n) {
-                var tile = W * (n ? 2.6 : 1.8), way = live ? clock("fog" + n, ROUND.fog[n] / item.speed).interpolate({ inputRange: [0, 1], outputRange: n ? [-tile, 0] : [0, -tile] }) : -tile * 0.4;
-                return h(Mover, { key: "f" + n, style: { position: "absolute", top: n ? "12%" : 0, height: "88%", left: 0, width: tile * 2, opacity: n ? 0.7 : 0.8, transform: [{ translateX: way }] } },
-                    still("a", fog, { left: 0, top: 0, width: tile, height: "100%" }), still("b", fog, { left: tile, top: 0, width: tile, height: "100%" }));
+            var fog = fogPicture(item), tall = item.height * H, from = item.y * H - tall / 2;
+            return h(RN.View, { key: key, style: { position: "absolute", left: 0, right: 0, top: from, height: tall } }, [0, 1].map(function (n) {
+                var tile = W * (n ? 2.6 : 1.8);
+                return still("f" + n, fog, { left: -tile * 0.4, top: n ? tall * 0.12 : 0, width: tile, height: tall * 0.88, opacity: item.opacity * (n ? 0.7 : 0.8) });
             }));
         }
         if (item.kind === "stars") {
-            var sky = item.height * H;
-            return h(RN.View, { key: key, style: { position: "absolute", left: 0, right: 0, top: 0, height: sky, overflow: "hidden", opacity: item.opacity } }, [0, 1].map(function (n) {
-                var shine = live ? clock("stars" + n, ROUND.stars[n] / item.speed).interpolate({ inputRange: [0, 0.5, 1], outputRange: n ? [0.95, 0.35, 0.95] : [0.4, 1, 0.4] }) : 0.8;
-                return h(Mover, { key: "s" + n, style: fillStyle({ opacity: shine }) },
-                    still("a", dotPicture(Object.assign({}, item, { seed: item.seed + n * 50, amount: item.amount / 2 }), wide), { left: 0, top: 0, width: W, height: 2 * W }));
+            return h(RN.View, { key: key, style: { position: "absolute", left: 0, right: 0, top: 0, height: item.height * H, overflow: "hidden" } }, [0, 1].map(function (n) {
+                return still("s" + n, dotPicture(Object.assign({}, item, { seed: item.seed + n * 50, amount: item.amount / 2 }), wide), { left: 0, top: 0, width: W, height: 2 * W, opacity: item.opacity * 0.8 });
             }));
         }
         if (item.kind === "rain" || item.kind === "snow" || item.kind === "embers") {
-            var drops = dotPicture(item, wide), tall = 2.6 * W, copies = Math.ceil(H * 1.2 / tall) + 1, rain = item.kind === "rain";
-            // The far copy is the same picture, mirrored, smaller in strength and slower.
-            return h(RN.View, { key: key, style: { position: "absolute", left: "-15%", width: "130%", top: "-10%", height: "120%", opacity: item.opacity, transform: rain ? [{ rotate: "9deg" }] : [] } }, [0, 1].map(function (n) {
-                var range = item.kind === "embers" ? [0, -tall] : [-tall, 0], images = [];
-                for (var k = 0; k < copies; k++) images.push(still("i" + k, drops, { left: 0, top: k * tall, width: W * 1.3, height: tall, transform: [{ scaleX: n ? -1 : 1 }] }));
-                return h(Mover, { key: "d" + n, style: { position: "absolute", left: 0, top: 0, width: W * 1.3, height: copies * tall, opacity: n ? 0.5 : 1, transform: [{ translateY: live ? clock("move" + n, ROUND[item.kind][n] / item.speed).interpolate({ inputRange: [0, 1], outputRange: range }) : n ? -tall * 0.4 : -tall * 0.1 }] } }, images);
-            }));
+            var drops = dotPicture(item, wide), long = 2.6 * W, copies = Math.ceil(H * 1.2 / long) + 1, images = [];
+            // The far copy is the same picture, mirrored and fainter.
+            [0, 1].forEach(function (n) {
+                for (var k = 0; k < copies; k++) images.push(still("d" + n + k, drops, { left: 0, top: (k - (n ? 0.4 : 0.1)) * long, width: W * 1.3, height: long, opacity: item.opacity * (n ? 0.5 : 1), transform: [{ scaleX: n ? -1 : 1 }] }));
+            });
+            return h(RN.View, { key: key, style: { position: "absolute", left: -W * 0.15, width: W * 1.3, top: -H * 0.1, height: H * 1.2, transform: item.kind === "rain" ? [{ rotate: "9deg" }] : [] } }, images);
         }
         return still(key, landPicture(item, wide), { left: 0, bottom: 0, width: "100%", height: item.height * H, opacity: item.opacity });
     }
@@ -3356,7 +3347,7 @@
         store.background = back ? copyOf(back) : null;
         store.dim = 0;
         if (back) delete backFailed[backKey(back)];
-        settingsChanged();
+        showBackground();
     }
     function myBackgrounds() {
         return store.myBackgrounds.map(function (entry) {
@@ -3375,20 +3366,17 @@
             list[at] = { id: id, back: copyOf(back) };
         }
         store.myBackgrounds = list;
-        if (before && sameBack(chosenBackground(), cleanBackground(before))) useBackground(back);
+        if (before && sameBack(pickedBackground(), cleanBackground(before))) useBackground(back);
         return id;
     }
     function dropBackground(id) {
-        var gone = store.myBackgrounds.filter(function (entry) { return entry.id === id; })[0];
         store.myBackgrounds = store.myBackgrounds.filter(function (entry) { return entry.id !== id; });
-        // Local-file cleanup is intentionally absent in this build.
     }
 
     // ---- The community list ----
 
     /** Reads the list when its page is open. A plain request to GitHub without anything about you or your account in it. */
     function loadCommunity(done) {
-        if (!backgroundsEnabled()) return done(null);
         var at = 0;
         function next() {
             var url = COMMUNITY[at++];
@@ -3409,7 +3397,7 @@
         if (text.length > 400000) throw new Error("The list is too long");
         var data = JSON.parse(text), list = data && data.backgrounds;
         if (!Array.isArray(list)) throw new Error("Not a list");
-        return list.slice(0, 200).map(function (entry) {
+        return list.slice(0, 24).map(function (entry) {
             try { return cleanBackground(entry); } catch (e) { return null; }
         }).filter(Boolean);
     }
@@ -3430,9 +3418,7 @@
 
     // ---- The page ----
 
-    var LINKS = {
-        image: { name: "My picture", type: "image", url: "https://example.com/picture.jpg", dim: 0.6 }
-    };
+    var LINKS = { image: { name: "My picture", type: "image", url: "https://example.com/picture.jpg", dim: 0.6 } };
 
     /** A small picture of a background. They are drawn one after the other, so opening the page does not hang. */
     function Thumb(props) {
@@ -3450,7 +3436,7 @@
                 h(RN.Text, { key: "host", style: { color: props.view.faint, fontSize: 12, textAlign: "center", marginTop: 4 } }, "Loads from " + hostOf(back.url)));
         }
         return h(RN.View, { accessible: true, accessibilityRole: "image", accessibilityLabel: "Preview of " + back.name, style: frame },
-            ready[0] ? h(Boundary || (Boundary = makeBoundary()), { key: "picture", fallback: presetPicture(props.view) }, h(Backdrop, { back: back, view: props.view, place: "preview", box: props.box, still: !props.moving, dim: props.dim })) : null,
+            ready[0] ? h(Boundary || (Boundary = makeBoundary()), { key: "picture", fallback: presetPicture(props.view) }, h(Backdrop, { back: back, view: props.view, place: "preview", box: props.box, dim: props.dim })) : null,
             ready[0] ? props.children : null);
     }
 
@@ -3460,17 +3446,32 @@
         var redraw = React.useReducer(function (n) { return n + 1; }, 0)[1], open = React.useRef(true);
         useDockUpdates();
         function load() { found[1](undefined); loadCommunity(function (list) { if (open.current) found[1](list); }); }
-        React.useEffect(function () { open.current = true; if (backgroundsEnabled()) load(); return function () { open.current = false; }; }, []);
-        var current = chosenBackground(), mine = myBackgrounds();
+        var safe = React.useState(false);
+        React.useEffect(function () {
+            open.current = true;
+            trialPages++;
+            // The previews are drawn after the note is saved, and the list is only asked for while this page is open.
+            tryBackgrounds(function () { if (open.current) { safe[1](true); load(); } });
+            return function () {
+                open.current = false;
+                trialPages = Math.max(0, trialPages - 1);
+                if (trialListener || trialTimer !== null) watchTrial();
+            };
+        }, []);
+        var current = pickedBackground(), mine = myBackgrounds();
         var size = screenSize(), wide = Math.min(size.width, 560) - 32, half = { width: Math.floor((wide - 12) / 2), height: Math.floor((wide - 12) / 2 * 1.35) };
 
         function say(text) { message[1](text || ""); }
+        if (!safe[0]) {
+            return h(RN.ScrollView, { style: { flex: 1 }, contentContainerStyle: { padding: 16, gap: 24 } },
+                kit.group("top", undefined, [kit.row("close", "Back to Dewglass settings", undefined, props.onClose)]), kit.hint("wait", "One moment..."));
+        }
         function use(back) {
             useBackground(back);
             say("");
             sure[1](null);
             redraw();
-            toast(running ? back ? back.name + " is on" : "Back to the wallpaper of your preset" : "Saved. It shows when Dewglass is on.");
+            toast(running ? back ? back.name + " is on. Open a chat to see it." : "Back to the wallpaper of your preset" : "Saved. It shows when Dewglass is on.");
         }
         function button(key, title, onPress, strong, label) {
             return h(RN.TouchableOpacity, {
@@ -3504,10 +3505,10 @@
 
         var failed = current && backFailed[backKey(current)], dim = current ? dimFor(current, view, store.dim) : 0;
         var body = [
-            props.onClose ? kit.group("top", undefined, [kit.row("close", "Back to Dewglass settings", undefined, props.onClose)]) : null,
+            kit.group("top", undefined, [kit.row("close", "Back to Dewglass settings", undefined, props.onClose)]),
             h(RN.View, { key: "now", style: { gap: 12 } },
                 kit.heading("now", "Current background"),
-                current ? h(Thumb, { key: "thumb" + JSON.stringify(current), back: current, view: view, box: { width: wide, height: 220 }, moving: true, dim: store.dim },
+                current ? h(Thumb, { key: "thumb" + JSON.stringify(current), back: current, view: view, box: { width: wide, height: 220 }, dim: store.dim },
                     h(RN.View, { key: "sample", style: { position: "absolute", left: 16, right: 16, bottom: 16, gap: 2 } },
                         h(RN.Text, { key: "a", style: { color: view.text, fontSize: 16, fontWeight: "600" } }, current.name),
                         h(RN.Text, { key: "b", style: { color: view.text, fontSize: 15 } }, "This is how a message looks on it."),
@@ -3518,7 +3519,6 @@
             current ? kit.choices("dim", "Dim the background", [[0, "Automatic"], [0.4, "40%"], [0.55, "55%"], [0.7, "70%"], [0.85, "85%"]].map(function (value) {
                 return kit.chip("d" + value[0], value[1], store.dim === value[0], function () { store.dim = value[0]; settingsChanged(); redraw(); });
             }), kit.hint("dimhint", "Now " + Math.round(dim * 100) + "%. " + (current.type === "scene" ? "It never goes below what text needs to stay readable." : "Dewglass cannot see how bright a picture is. Choose more if text is hard to read."))) : null,
-            kit.group("motion", undefined, [kit.toggle("move", "Moving backgrounds", calm() ? "Reduce Motion is on, so backgrounds stay still" : "Off shows them as a still picture and saves battery", store.moveBackground !== false, function (value) { store.moveBackground = value; settingsChanged(); redraw(); })]),
             h(RN.View, { key: "tabs", style: { flexDirection: "row", flexWrap: "wrap", gap: 8 } }, [["community", "Community"], ["mine", "My backgrounds"], ["create", "Create"]].map(function (item) {
                 return kit.chip(item[0], item[1], tab[0] === item[0], function () { say(""); sure[1](null); tab[1](item[0]); });
             })),
@@ -3534,7 +3534,7 @@
                     return tile("c" + i + back.name, back, STARTERS.length + i, true, h(RN.View, { key: "actions", style: { gap: 8 } }, applyButton(back), button("keep", "Save a copy", function () { save(back, undefined, function () { toast("Saved in My backgrounds"); redraw(); }); }, false, "Save a copy of " + back.name)));
                 })) : h(RN.View, { key: "empty", style: { gap: 12 } }, kit.hint("state", list === undefined ? "Loading the list..." : list ? "Nothing here yet. Make one under Create and share it from My backgrounds." : "The list could not be loaded. Everything above works without it."),
                     list === null ? button("again", "Try again", load) : null),
-                kit.hint("rules", "Each background is checked before it gets on this list. The list comes from GitHub, and still pictures from the site named on them. Those sites can see your internet address, like any website. Nothing goes to Discord."));
+                kit.hint("rules", "Each background is looked at before it gets on this list. The list comes from GitHub, and pictures from the site named on them. Those sites can see your internet address, like any website. Nothing goes to Discord."));
         }
         if (tab[0] === "mine") {
             body.push(mine.length ? grid("mine", mine.map(function (entry, i) {
@@ -3551,12 +3551,12 @@
                         redraw();
                     }, false, (sure[0] === entry.id ? "Tap again to delete " : "Delete ") + back.name)));
             })) : kit.hint("nomine", "Nothing here yet. Open Create to make one, or save a copy from the community."),
-                kit.hint("sharing", "Share copies the code and opens GitHub, where you send it yourself with your own GitHub account. Everyone can see what you send there. Use still HTTPS picture links; local files and videos are not supported in this build."));
+                kit.hint("sharing", "Share copies the code and opens GitHub, where you send it yourself with your own GitHub account. Everyone can see what you send there."));
         }
         if (tab[0] === "create") {
-            body.push(kit.group("code", "Create a background", [
+            body.push(kit.group("code", "With code", [
                 kit.row("scene", "Start with a scene", "Colors, lights and layers like rain and fog", function () { edit(Object.assign({ author: "" }, copyOf(STARTERS[0]), { name: "My rain" })); }, true),
-                kit.row("image", "Still picture from a link", "HTTPS links to still images only. GIFs, videos and local files are disabled until native support is verified.", function () { edit(LINKS.image); }, true)
+                kit.row("image", "Picture from a link", undefined, function () { edit(LINKS.image); }, true)
             ]),
                 kit.choices("copy", "Or change a finished one", STARTERS.map(function (raw) { return kit.chip(raw.name, raw.name, false, function () { edit(Object.assign({ author: "" }, copyOf(raw), { name: "My " + raw.name })); }); })),
                 button("help", help[0] ? "Hide the guide" : "How the code works", function () { help[1](!help[0]); }), help[0] ? h(Guide, { key: "guide", kit: kit }) : null);
@@ -3567,15 +3567,15 @@
     var GUIDE = [
         ["The parts", "\"name\" and \"colors\" are needed, the rest is optional. \"colors\" has 1 to 5 colors from the top of the screen to the bottom. \"dim\" from 0 to 0.95 is how much of the background is covered so text stays readable."],
         ["\"glow\"", "Up to 4 soft lights. \"x\" and \"y\" go from 0 (left, top) to 1 (right, bottom), \"size\" from 0.05 to 1, \"strength\" from 0 to 1, and each has a \"color\"."],
-        ["\"layers\"", "Up to " + MAX_LAYERS + ", from back to front, at most " + MAX_MOVING + " of them moving. Every layer has a \"kind\" and can have a \"color\" and an \"opacity\"."],
-        ["Links", "\"type\" can be image. Use a still image link that starts with https://. GIFs, videos and local files are disabled until native support is verified."],
+        ["\"layers\"", "Up to " + MAX_LAYERS + ", from back to front, at most " + MAX_MOVING + " of them rain, snow, embers, fog or stars. Nothing moves in this version. Every layer has a \"kind\" and can have a \"color\" and an \"opacity\"."],
+        ["Links", "\"type\" is image and \"url\" is a link that starts with https://. Discord's own links stop working after a while and are refused."],
         ["Only pictures, no programs", "This is text that describes a picture. It is never run as code, so a background from someone else cannot read or change anything in Discord."]
     ];
     function Guide(props) {
         var kit = props.kit, View = Native().View;
         return h(View, { style: { gap: 16 } }, GUIDE.map(function (part) { return h(View, { key: part[0], style: { gap: 4 } }, kit.heading("t", part[0]), kit.hint("d", part[1])); }).concat(
             h(View, { key: "kinds", style: { gap: 4 } }, kit.heading("t", "Kinds of layers"), Object.keys(LAYERS).map(function (kind) {
-                return kit.hint(kind, kind + (LAYERS[kind][2] ? " (moves)" : "") + ": " + LAYERS[kind][0].map(function (name) { return name + " " + NUMBERS[name][0] + " to " + NUMBERS[name][1]; }).join(", "));
+                return kit.hint(kind, kind + ": " + LAYERS[kind][0].map(function (name) { return name + " " + NUMBERS[name][0] + " to " + NUMBERS[name][1]; }).join(", "));
             }))));
     }
 
@@ -3621,10 +3621,10 @@
             h(RN.View, { key: "bar", style: { flexDirection: "row", flexWrap: "wrap", gap: 8 } },
                 button("save", "Save", function () { finish(false); }, false), button("use", "Save and apply", function () { finish(true); }, true), button("paste", "Paste", paste),
                 button("back", leave[0] ? "Tap again to leave without saving" : "Close", function () { if (text[0] === start.text || leave[0]) props.onClose(false); else leave[1](true); })),
-            seen && !sketch ? h(Thumb, { key: "view" + JSON.stringify(seen), back: seen, view: view, box: { width: wide, height: 260 }, moving: true, dim: 0.0001 },
+            seen && !sketch ? h(Thumb, { key: "view" + JSON.stringify(seen), back: seen, view: view, box: { width: wide, height: 260 }, dim: 0.0001 },
                 h(RN.Text, { key: "sample", style: { position: "absolute", left: 16, right: 16, bottom: 16, color: view.text, fontSize: 16 } }, "This is how a message looks on it.")) : kit.hint("nothing", "The preview shows here once the code is complete" + (sketch ? " and has your own link." : ".")),
             h(RN.Text, { key: "state", accessibilityLiveRegion: "polite", style: { color: kit.text, fontSize: 15, lineHeight: 21, fontWeight: problem ? "600" : "400" } }, problem || "The code is fine."),
-            seen && backFailed[backKey(seen)] ? h(RN.Text, { key: "broken", style: { color: kit.text, fontSize: 15, lineHeight: 21 } }, "The picture or video " + backFailed[backKey(seen)]) : null,
+            seen && backFailed[backKey(seen)] ? h(RN.Text, { key: "broken", style: { color: kit.text, fontSize: 15, lineHeight: 21 } }, "The picture " + backFailed[backKey(seen)]) : null,
             h(RN.TextInput, {
                 key: "code", value: text[0], onChangeText: type, multiline: true, scrollEnabled: false, accessibilityLabel: "Code of the background", autoCorrect: false, autoCapitalize: "none", spellCheck: false, keyboardAppearance: kit.light ? "light" : "dark", textAlignVertical: "top",
                 style: { color: kit.text, fontFamily: "Menlo", fontSize: 14, lineHeight: 20, minHeight: 280, borderRadius: RADIUS.control, backgroundColor: alpha(kit.light ? "#ffffff" : view.ground, 0.7), padding: 16 }
@@ -3660,26 +3660,31 @@
         var fade = React.useState(function () { return new RN.Animated.Value(1); })[0];
         var enter = React.useState(function () { return new RN.Animated.Value(0); })[0];
         React.useEffect(function () {
+            var moving = [], fading = null, gone = null;
+            function move(value, to, ms) {
+                var run = RN.Animated.timing(value, { toValue: to, duration: ms, useNativeDriver: true });
+                moving.push(run);
+                run.start();
+            }
+            function clean() {
+                clearTimeout(fading);
+                clearTimeout(gone);
+                moving.splice(0).forEach(function (run) { attempt("Launch animation", function () { if (run && typeof run.stop === "function") run.stop(); }); });
+            }
+            // Set before any animation and does not depend on one, so the screen always goes away.
+            gone = setTimeout(function () {
+                if (launch.state === "showing") launch.state = "shown and closed";
+                clean();
+                visible[1](false);
+            }, LAUNCH_SHOW_MS + LAUNCH_FADE_MS + 30);
+            fading = setTimeout(function () { attempt("Launch fade", function () { move(fade, 0, LAUNCH_FADE_MS); }); }, LAUNCH_SHOW_MS);
             try {
-                RN.Animated.timing(enter, { toValue: 1, duration: LAUNCH_ENTER_MS, useNativeDriver: true }).start();
+                move(enter, 1, LAUNCH_ENTER_MS);
             } catch (e) {
                 note("Launch animation", e);
                 attempt("Launch animation", function () { enter.setValue(1); });
             }
-            var fading = setTimeout(function () {
-                attempt("Launch fade", function () {
-                    RN.Animated.timing(fade, { toValue: 0, duration: LAUNCH_FADE_MS, useNativeDriver: true }).start();
-                });
-            }, LAUNCH_SHOW_MS);
-            // Does not depend on the animation, so the screen always goes away.
-            var gone = setTimeout(function () {
-                if (launch.state === "showing") launch.state = "shown and closed";
-                visible[1](false);
-            }, LAUNCH_SHOW_MS + LAUNCH_FADE_MS + 30);
-            return function () {
-                clearTimeout(fading);
-                clearTimeout(gone);
-            };
+            return clean;
         }, []);
         var show = visible[0] && running && store.launchScreen !== false;
         return h(React.Fragment, null,
@@ -3736,6 +3741,7 @@
             applyTheme();
             syncStatusBar();
             dockChanged();
+            waitForBackground();
         } catch (e) {
             stop();
             note("Start", e);
@@ -3745,7 +3751,9 @@
     function stop() {
         running = false;
         removeHooks();
-        if (backgroundsEnabled()) stopClocks();
+        hideBackground();
+        endTrial();
+        forgetPictures();
         // The main screen goes back to Discord's own layout by itself.
         dock = { parts: null, missing: "", failed: false, shown: false, state: "off", listeners: dock.listeners };
         dockChanged();
@@ -3798,10 +3806,8 @@
         set("accent", "", text);
         set("blur", true, bool);
         set("launchScreen", true, bool);
-        set("communityBackgrounds", false, bool);
-        set("settingsOpening", false, bool);
-        set("backgroundCrashRecovery", false, bool);
-        set("moveBackground", true, bool);
+        // Off for everyone, also after an update from 2.6.0 with a saved background.
+        set("backgroundsOn", false, bool);
         set("dim", 0, function (v) { return typeof v === "number" && v >= 0 && v <= 0.95; });
         if (reset || !store.background || typeof store.background !== "object") store.background = null;
         // Backgrounds someone made themselves survive a reset.
@@ -3851,22 +3857,17 @@
     function onLoad() {
         loadedAt = Date.now();
         defaults(false);
-        var previousVersion = store.version;
         var withDiscord = startedWithDiscord();
-        // Never inherit the experimental 2.6.0 background state on upgrade.
-        if (previousVersion !== VERSION) store.communityBackgrounds = false;
-        if (store.settingsOpening === true) {
-            store.settingsOpening = false;
-            store.communityBackgrounds = false;
-            store.background = null;
-            store.backgroundCrashRecovery = true;
-        }
-        if (store.booting === true && store.enabled) {
-            store.safeMode = true;
-            // A failed launch must never retry the optional native background path.
-            store.communityBackgrounds = false;
+        // Before anything of a background is read or drawn.
+        var died = store.booting === true && store.enabled, triedBackground = store.backgroundTrial === true;
+        if (died || triedBackground) {
+            if (store.backgroundsOn) store.backgroundsStopped = true;
+            store.backgroundsOn = false;
+            // It stays in My backgrounds, but the one that was in use is not used again by itself.
             store.background = null;
         }
+        if (triedBackground) store.backgroundTrial = false;
+        if (died) store.safeMode = true;
         store.booting = false;
         if (!store.enabled || store.safeMode) {
             restoreTheme();
@@ -3893,7 +3894,7 @@
             ["Dewglass " + VERSION, store.safeMode ? "Safe mode" : running ? "On" : "Off"],
             ["Native blur", store.blur === false ? "switched off" : blurState],
             ["Colors and wallpaper", themeState],
-            ["Background", !store.background ? "wallpaper of the preset" : !look || !look.back ? "chosen, not shown now" : kindText(look.back) + (backFailed[backKey(look.back)] ? ", " + backFailed[backKey(look.back)] : "")],
+            ["Background", store.backgroundsOn !== true ? "switched off" : !store.background ? "wallpaper of the preset" : !look || !look.back ? "chosen, not shown now" : kindText(look.back) + (backFailed[backKey(look.back)] ? ", " + backFailed[backKey(look.back)] : "")],
             ["Launch screen", store.launchScreen === false ? "switched off" : launch.state],
             ["Server icons", store.areas.dock === false ? "Discord's own list" : dock.state],
             ["Settings look", store.areas.settings === false ? "Discord's own" : settingsGlass() ? "glass" + (Object.keys(drawnBars).length ? ", top bar too" : "") : "Discord's own"]
@@ -3918,7 +3919,7 @@
     var PAGE_ICONS = {
         enabled: "MagicWandIcon", settings: "SettingsIcon", info: "CopyIcon", copy: "CopyIcon", dock: "ServerIcon", organize: "FolderIcon", colors: "PaintPaletteIcon", wallpaper: "ImageIcon",
         lists: "ListBulletsIcon", tabBar: "HomeIcon", chatInput: "KeyboardIcon", headers: "WindowTopIcon", cards: "AppsIcon", sheets: "ScreenIcon", buttons: "StarIcon", profile: "UserIcon",
-        backgrounds: "ImageIcon", scene: "PaintPaletteIcon", image: "ImageIcon", move: "MagicWandIcon",
+        backgrounds: "ImageIcon", photo: "ImageIcon", film: "ScreenIcon", scene: "PaintPaletteIcon", image: "ImageIcon", gif: "StarIcon", video: "ScreenIcon", move: "MagicWandIcon",
         messages: "ChatIcon", blur: "EyeIcon", launch: "MobilePhoneIcon", reload: "RefreshIcon", reset: "RetryIcon"
     };
     var pageIcons = {};
@@ -3932,22 +3933,12 @@
         return pageIcons[name] ? iconTile(iconShade(key), h(pageIcons[name], { size: "sm", color: iconShade(key).front })) : undefined;
     }
 
-    function Settings(props) {
+    function Settings() {
         var React = ReactLib();
         var RN = Native();
         var redraw = React.useReducer(function (n) { return n + 1; }, 0)[1];
-        // Persist a marker before rendering. If native rendering crashes, the next load disables backgrounds.
-        var settingsWatch = React.useRef(false);
-        if (!settingsWatch.current) {
-            settingsWatch.current = true;
-            store.settingsOpening = true;
-        }
-        React.useEffect(function () {
-            var timer = setTimeout(function () { store.settingsOpening = false; }, STABLE_MS);
-            return function () { clearTimeout(timer); store.settingsOpening = false; };
-        }, []);
         var accentText = React.useState(store.accent || "");
-        var organizing = React.useState(false), browsing = React.useState(false), only = !!props && props.only === "backgrounds";
+        var organizing = React.useState(false), browsing = React.useState(false);
         var ui = attempt("Settings components", function () { return metro.findByProps("TableRow", "TableRowGroup", "Stack"); });
         var switches = attempt("Settings switch", function () { return metro.findByProps("TableSwitchRow"); });
         // While Dewglass is off, this page still needs its colors for the preview.
@@ -4008,10 +3999,10 @@
                 h(Organizer, { kit: { view: view, light: light, text: text, faint: faint, hint: hint, heading: heading, row: row, group: group }, onClose: function () { organizing[1](false); } })));
         }
 
-        if ((only || browsing[0]) && backgroundsEnabled()) {
+        if (browsing[0] && store.backgroundsOn === true) {
             var tools = { view: view, light: light, text: text, faint: faint, hint: hint, heading: heading, row: row, group: group, chip: chip, choices: choices, toggle: toggle };
             return pageGlass(h(Boundary || (Boundary = makeBoundary()), { key: "backgrounds", onFail: function (error) { note("Community Backgrounds", error); }, fallback: group("broken", undefined, [row("sorry", "This page could not open", "Your backgrounds are still saved")]) },
-                h(Backgrounds, { kit: tools, onClose: only ? undefined : function () { browsing[1](false); } })));
+                h(Backgrounds, { kit: tools, onClose: function () { browsing[1](false); } })));
         }
 
         var lines = statusLines();
@@ -4050,7 +4041,7 @@
         return pageGlass(h(RN.ScrollView, { style: { flex: 1 }, contentContainerStyle: { padding: 16, paddingBottom: 72, gap: 24 }, keyboardShouldPersistTaps: "handled" },
             h(ProbeAnchor || (ProbeAnchor = makeAnchor()), { key: "probe" }),
             store.safeMode ? group("safe", "Safe mode", [
-                row("why", "Discord closed while it was starting", "To be safe, Dewglass left Discord unchanged this time. A background of your own is off now, but still saved."),
+                row("why", "Discord closed while it was starting", "To be safe, Dewglass left Discord unchanged this time. Community Backgrounds are switched off now."),
                 row("leave", "Start Dewglass again", "If it happens again, turn off the areas below one by one", function () { setEnabled(true); redraw(); })
             ]) : null,
             group("main", undefined, [
@@ -4066,18 +4057,8 @@
                     h(RN.Text, { key: "name", style: { color: view.text, fontSize: 16, fontWeight: "600" } }, preset().title),
                     h(RN.Text, { key: "glass", style: { color: view.accentText, fontSize: 14, fontWeight: "500" } }, "Glass " + store.strength + "%"))),
             group("backgrounds", "Background", [
-                row("info", "Community Backgrounds", "Currently " + (backgroundsEnabled() ? "On" : "Off") + ". Tap to " + (backgroundsEnabled() ? "turn off" : "turn on") + " optional community scenes. Off keeps the feature inactive.", function () {
-                    store.communityBackgrounds = !backgroundsEnabled();
-                    if (!store.communityBackgrounds) stopClocks();
-                    else store.backgroundCrashRecovery = false;
-                    settingsChanged();
-                    redraw();
-                })
-            ]),
-            store.backgroundCrashRecovery ? hint("background-recovery", "Community Backgrounds were switched off after the previous Settings screen failed. They remain off until you enable them again.") : null,
-            backgroundsEnabled() ? group("backgrounds-page", "Community backgrounds", [
-                row("info", "Browse backgrounds", (view.back ? "Now: " + view.back.name : "Using your preset wallpaper"), function () { browsing[1](true); }, true)
-            ]) : null,
+                toggle("backgroundsOn", "Community Backgrounds", store.backgroundsStopped ? "Switched off, because Discord closed while they were on. Turn on to try again." : "A test, off by default. Still scenes and pictures behind chats and lists.", store.backgroundsOn === true, function (value) { attempt("Community Backgrounds", function () { setBackgrounds(value); }); redraw(); }),
+            ].concat(store.backgroundsOn === true ? [row("backgrounds", "Choose a background", pickedBackground() ? "Now: " + pickedBackground().name : "Now: the wallpaper of your preset", function () { browsing[1](true); }, true)] : [])),
             choices("presets", "Preset", Object.keys(PRESETS).map(function (id) {
                 return chip(id, PRESETS[id].title, store.preset === id, change(function () {
                     store.preset = id;
@@ -4108,7 +4089,7 @@
             })),
             group("extras", "Extras", [
                 toggle("blur", "Native blur", "Real blur behind glass. Turn it off if scrolling is not smooth.", store.blur !== false, change(function (value) { store.blur = value; })),
-                toggle("launch", "Launch screen", "Shown for a second when Discord starts", store.launchScreen !== false, change(function (value) { store.launchScreen = value; }))
+                toggle("launch", "Launch screen", "Shown for 5 seconds when Discord starts", store.launchScreen !== false, change(function (value) { store.launchScreen = value; }))
             ]),
             group("actions", undefined, [
                 row("reload", "Reload Discord", "Finishes changes on screens that are already open", reloadDiscord),

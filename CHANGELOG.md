@@ -2,16 +2,17 @@
 
 ## 2.6.1
 
-Stability fix for the 2.6.0 Community Backgrounds release.
+Test build against the crashes of 2.6.0. **Not confirmed on a real iPhone**, and the exact cause of the crashes is not proven.
 
-- Community Backgrounds is now off by default and does not parse saved backgrounds, mount background components, request the community list, or install its extra Discord Settings patch while disabled
-- The feature is enabled explicitly from Dewglass Settings; browsing appears only after enabling it
-- A launch recorded as unsuccessful disables Community Backgrounds and clears the active background selection while preserving saved personal backgrounds
-- Removed the separate Discord Settings row patch; the feature is accessed from Dewglass Settings
-- Opening Dewglass Settings is now guarded: if the screen crashes before its stability window completes, the next load disables Community Backgrounds and clears the selected background while preserving saved personal entries
-- GIF, video, local-file and unverified Discord-native media/picker integrations are disabled; backgrounds use scenes and still images through React Native core components
-- The 2.6.1 build still needs real-device testing on Discord 354.0 / Distra 0.1.4. Simulated tests are not proof of native compatibility
+- **Community Backgrounds are off by default**, also after an update from 2.6.0. While they are off, no saved background is read, nothing of them is drawn and nothing is loaded from the internet. In the simulator the patches are then the same as in 2.5.0
+- **Left out:** moving scenes, GIFs, WebP, videos, choosing a file from the phone and the extra row in Discord's Settings. All of them were new in 2.6.0 and are not known to work in Discord 354.0
+- **What is left** are still scenes and still pictures from a link, made of plain views and pictures only. Discord's Settings never show a background
+- **Crash note:** a note is saved a second before a background is drawn. If it is still there at the next start, Community Backgrounds are switched off before anything of them is read. Your own backgrounds stay saved. A crash while Discord starts switches them off as well. The note can be lost if Discord dies before iOS has written it
+- **A saved background waits** about 9 seconds after a start, so it cannot be part of a crash while Discord starts
+- **Launch screen:** 5 seconds instead of one. Its timers and animations are stopped when it goes away. It can still be switched off
+- Opening the settings of Dewglass no longer writes a crash note, as an earlier draft of 2.6.1 did
 
+171 checks in `tests/test.js` and 17 in `tests/backgrounds-2.6.1.js` pass in a simulated Discord. 2.6.0 passed all of its checks as well, so this does not prove anything about a phone.
 
 ## 2.6.0
 
