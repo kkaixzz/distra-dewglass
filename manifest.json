@@ -1,12 +1,12 @@
 {
     "name": "Dewglass",
-    "description": "Turns Discord into a different-looking client: floating glass bars, soft wallpapers, new colors and its own launch screen. Only changes your device.",
+    "description": "A clean glass look for Discord: floating glass bars, calm wallpapers, a server dock, a folder organizer, glass settings, community backgrounds, new colors and its own launch screen.",
     "authors": [
         {
             "name": "kkaixzz"
         }
     ],
-    "version": "1.0.0",
+    "version": "2.6.1",
     "main": "index.js",
-    "hash": "4ff70bb440c8a041d87ada66ed603e51a985bd6c239deb02bdc6677df8909298"
+    "hash": "f838b0d845290f8ab56bfbca316b5a6588624ad3ce2513ad4344e65ab140d07c"
 }
