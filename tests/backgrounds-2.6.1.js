@@ -12,7 +12,8 @@ function makeReact() {
     let now = null;
     const Fragment = Symbol("Fragment");
     function hook(make) { const i = now.at++; if (!(i in now.hooks)) now.hooks[i] = make(); return now.hooks[i]; }
-    class Component { constructor(props) { this.props = props; } }
+    // A plain function, like in React itself: the plugin calls it with .call(this, props).
+    function Component(props) { this.props = props; }
     const React = {
         Component, Fragment,
         createElement(type, props, ...kids) {
